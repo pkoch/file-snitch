@@ -56,6 +56,33 @@ main() {
     "updated guarded kube" \
     "expected writes through the mount to update the guarded object"
 
+  if [[ "$(uname -s)" == "Linux" ]]; then
+    python3 - "$home_dir/.kube/config" <<'PYTHON'
+import fcntl
+import os
+import sys
+
+path = sys.argv[1]
+with open(path, "rb") as first, open(path, "rb") as second:
+    fcntl.flock(first, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:
+        fcntl.flock(second, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        pass
+    else:
+        raise AssertionError("independent handles did not conflict")
+    first.close()
+    fcntl.flock(second, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+name = "user.file-snitch-test"
+os.setxattr(path, name, b"value")
+assert os.getxattr(path, name) == b"value"
+assert name in os.listxattr(path)
+os.removexattr(path, name)
+assert name not in os.listxattr(path)
+PYTHON
+  fi
+
   stop_run_fixture
 
   assert_file_missing \

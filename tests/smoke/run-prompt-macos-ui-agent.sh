@@ -74,7 +74,7 @@ PATH="$fake_bin_dir:$PATH" \
   XDG_RUNTIME_DIR="$runtime_dir" \
   FILE_SNITCH_OSASCRIPT_BIN="$fake_bin_dir/osascript" \
   FILE_SNITCH_PROMPT_TIMEOUT_MS=2000 \
-  "$repo_root/zig-out/bin/file-snitch" agent --frontend macos-ui \
+  "$repo_root/target/debug/file-snitch" agent --frontend macos-ui \
   >"$agent_log" 2>&1 &
 agent_pid="$!"
 

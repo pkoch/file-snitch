@@ -1,3 +1,5 @@
+# shellcheck shell=bash
+# shellcheck disable=SC2034 # TMP_ROOT is consumed by the shared fixture.
 TMP_ROOT="/private/tmp"
 
 platform_mount_is_active() {

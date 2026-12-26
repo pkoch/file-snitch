@@ -37,7 +37,7 @@ follow the [demo guide](./docs/demo.md).
 
 ## Development
 
-Start with the [development guide](./docs/development.md) for the pinned Zig
+Start with the [development guide](./docs/development.md) for the pinned Rust
 toolchain, FUSE dependencies, devcontainer, and verification commands. Read
 [CONTRIBUTING.md](./CONTRIBUTING.md) for code and ownership conventions.
 

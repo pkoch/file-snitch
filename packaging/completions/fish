@@ -1,0 +1,40 @@
+function __fish_file_snitch_needs_run_outcome
+    set -l tokens (commandline -opc)
+    if test (count $tokens) -lt 3
+        return 0
+    end
+    for token in $tokens[3..-1]
+        switch $token
+            case allow deny prompt
+                return 1
+        end
+    end
+    return 0
+end
+
+complete -c file-snitch -n "__fish_use_subcommand" -l help
+complete -c file-snitch -n "__fish_use_subcommand" -l version -s V
+complete -c file-snitch -n "__fish_use_subcommand" -f -a "agent run enroll unenroll status doctor completion services help version"
+
+complete -c file-snitch -n "__fish_seen_subcommand_from agent" -l socket -r -F
+complete -c file-snitch -n "__fish_seen_subcommand_from agent" -l frontend -r -f -a "terminal-pinentry macos-ui linux-ui"
+complete -c file-snitch -n "__fish_seen_subcommand_from agent" -l tty -r -F
+
+complete -c file-snitch -n "__fish_seen_subcommand_from run" -l policy -r -F
+complete -c file-snitch -n "__fish_seen_subcommand_from run; and __fish_file_snitch_needs_run_outcome" -f -a "allow deny prompt"
+
+complete -c file-snitch -n "__fish_seen_subcommand_from enroll unenroll" -l policy -r -F
+complete -c file-snitch -n "__fish_seen_subcommand_from enroll unenroll" -F
+
+complete -c file-snitch -n "__fish_seen_subcommand_from status" -l policy -r -F
+
+complete -c file-snitch -n "__fish_seen_subcommand_from doctor" -l policy -r -F
+complete -c file-snitch -n "__fish_seen_subcommand_from doctor" -l export-debug-dossier -r -F
+
+complete -c file-snitch -n "__fish_seen_subcommand_from completion" -f -a "bash zsh fish"
+
+complete -c file-snitch -n "__fish_seen_subcommand_from services; and not __fish_seen_subcommand_from render install uninstall" -f -a "render install uninstall"
+complete -c file-snitch -n "__fish_seen_subcommand_from services" -l platform -r -f -a "macos linux"
+complete -c file-snitch -n "__fish_seen_subcommand_from services; and __fish_seen_subcommand_from render install" -l bin -r -F
+complete -c file-snitch -n "__fish_seen_subcommand_from services; and __fish_seen_subcommand_from render install" -l pass-bin -r -F
+complete -c file-snitch -n "__fish_seen_subcommand_from services; and __fish_seen_subcommand_from render" -l output-dir -r -F

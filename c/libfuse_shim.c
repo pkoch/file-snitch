@@ -27,7 +27,7 @@
 /*
  * Shim boundary contract:
  * - keep this layer as a faithful FUSE callback harness
- * - preserve raw callback detail and callback timing when handing data to Zig
+ * - preserve raw callback detail and callback timing when handing data to Rust
  * - do not move product-policy decisions here unless the FUSE API itself forces it
  */
 
@@ -96,17 +96,17 @@ struct fsn_bridge_lookup {
 typedef int (*fsn_directory_entry_emit_fn)(void *context, const char *name);
 
 extern int fsn_daemon_lookup_path(void *daemon_state, const char *path, struct fsn_bridge_lookup *out);
-extern int fsn_daemon_open_guarded_lock_fd(void *daemon_state, const char *path, int requested_flags);
+extern int fsn_daemon_lock_fd(void *daemon_state, uint64_t handle);
 extern int fsn_daemon_for_each_directory_entry(
     void *daemon_state,
     const char *path,
     void *context,
     fsn_directory_entry_emit_fn emit
 );
-extern int fsn_daemon_authorize_open(
+extern int fsn_daemon_open(
     void *daemon_state,
     const struct fsn_bridge_request *request,
-    const struct fsn_bridge_file_info *file_info
+    struct fsn_bridge_file_info *file_info
 );
 extern int fsn_daemon_read(
     void *daemon_state,
@@ -120,7 +120,7 @@ extern int fsn_daemon_create(
     void *daemon_state,
     const struct fsn_bridge_request *request,
     uint32_t mode,
-    const struct fsn_bridge_file_info *file_info
+    struct fsn_bridge_file_info *file_info
 );
 extern int fsn_daemon_mkdir(void *daemon_state, const struct fsn_bridge_request *request, uint32_t mode);
 extern int fsn_daemon_write(
@@ -181,12 +181,6 @@ extern int fsn_daemon_removexattr(
     const char *name
 );
 extern int fsn_daemon_rename(void *daemon_state, const struct fsn_bridge_request *request, const char *to_path);
-extern int fsn_daemon_record_open(
-    void *daemon_state,
-    const struct fsn_bridge_request *request,
-    const struct fsn_bridge_file_info *file_info,
-    int32_t result
-);
 extern int fsn_daemon_record_release(
     void *daemon_state,
     const struct fsn_bridge_request *request,
@@ -205,10 +199,6 @@ extern int fsn_daemon_record_flock(
     int32_t operation,
     int32_t result
 );
-
-struct fsn_file_handle {
-    int backing_fd;
-};
 
 struct fsn_fuse_session {
     char *mount_path;
@@ -229,8 +219,6 @@ struct fsn_readdir_emit_context {
 
 static char *fsn_strdup(const char *value);
 static int fsn_is_root_path(const char *path);
-static int fsn_is_non_root_path(const char *path);
-static int fsn_is_transient_sidecar_path(const char *path);
 static int fsn_build_request(
     struct fsn_bridge_request *out,
     const char *path,
@@ -249,15 +237,6 @@ static int fsn_build_child_virtual_path(
     size_t buf_size
 );
 static int fsn_emit_readdir_entry(void *raw_context, const char *name);
-static struct fsn_file_handle *fsn_create_file_handle(void);
-static struct fsn_file_handle *fsn_get_file_handle(const struct fuse_file_info *fi);
-static void fsn_clear_file_handle(struct fuse_file_info *fi);
-static int fsn_open_runtime_fd(
-    const struct fsn_fuse_session *session,
-    const char *path,
-    int requested_flags,
-    int guarded
-);
 static void fsn_fuse_configure_operations(struct fsn_fuse_session *session);
 static void fsn_free_planned_arguments(struct fsn_fuse_session *session);
 static int fsn_push_argument(struct fsn_fuse_session *session, const char *value);
@@ -494,41 +473,16 @@ static int fsn_fuse_open(const char *path, struct fuse_file_info *fi) {
     }
 
     fsn_capture_file_info(fi, &file_info);
-    {
-        int result = fsn_daemon_authorize_open(session->daemon_state, &request, &file_info);
-        if (result != 0) {
-            return result;
-        }
+    result = fsn_daemon_open(session->daemon_state, &request, &file_info);
+    if (result == 0) {
+        fi->fh = file_info.fh;
     }
-    if (
-        lookup.open_kind == FSN_OPEN_USER_FILE &&
-        (lookup.guarded != 0 || !fsn_is_transient_sidecar_path(path))
-    ) {
-        struct fsn_file_handle *handle = fsn_create_file_handle();
-        int backing_fd;
-
-        if (handle == NULL) {
-            return -ENOMEM;
-        }
-
-        backing_fd = fsn_open_runtime_fd(session, path, fi->flags, lookup.guarded != 0);
-        if (backing_fd < 0) {
-            free(handle);
-            return backing_fd;
-        }
-
-        handle->backing_fd = backing_fd;
-        fi->fh = (uint64_t)(uintptr_t)handle;
-        fsn_capture_file_info(fi, &file_info);
-    }
-    fsn_daemon_record_open(session->daemon_state, &request, &file_info, 0);
-    return 0;
+    return result;
 }
 
 static int fsn_fuse_create(const char *path, mode_t mode, struct fuse_file_info *fi) {
     struct fsn_bridge_request request;
     struct fsn_bridge_file_info file_info;
-    struct fsn_bridge_lookup lookup;
     struct fsn_fuse_session *session;
     int result;
 
@@ -544,36 +498,10 @@ static int fsn_fuse_create(const char *path, mode_t mode, struct fuse_file_info 
 
     fsn_capture_file_info(fi, &file_info);
     result = fsn_daemon_create(session->daemon_state, &request, (uint32_t)mode, &file_info);
-    if (result != 0) {
-        return result;
+    if (result == 0) {
+        fi->fh = file_info.fh;
     }
-
-    result = fsn_lookup_path(session, path, &lookup);
-    if (result != 0) {
-        return result;
-    }
-
-    if (lookup.guarded != 0 || !fsn_is_transient_sidecar_path(path)) {
-        struct fsn_file_handle *handle = fsn_create_file_handle();
-        int backing_fd;
-
-        if (handle == NULL) {
-            return -ENOMEM;
-        }
-
-        backing_fd = fsn_open_runtime_fd(session, path, fi->flags, lookup.guarded != 0);
-        if (backing_fd < 0) {
-            free(handle);
-            return backing_fd;
-        }
-
-        handle->backing_fd = backing_fd;
-        fi->fh = (uint64_t)(uintptr_t)handle;
-    }
-
-    fsn_capture_file_info(fi, &file_info);
-    fsn_daemon_record_open(session->daemon_state, &request, &file_info, 0);
-    return 0;
+    return result;
 }
 
 static int fsn_fuse_mkdir(const char *path, mode_t mode) {
@@ -606,8 +534,10 @@ static int fsn_fuse_release(const char *path, struct fuse_file_info *fi) {
         return -EINVAL;
     }
     fsn_capture_file_info(fi, &file_info);
-    fsn_clear_file_handle(fi);
     fsn_daemon_record_release(session->daemon_state, &request, &file_info, 0);
+    if (fi != NULL) {
+        fi->fh = 0;
+    }
     return 0;
 }
 
@@ -738,7 +668,7 @@ static int fsn_fuse_lock(const char *path, struct fuse_file_info *fi, int cmd, s
     struct fsn_bridge_lookup lookup;
     struct fsn_bridge_request request;
     struct fsn_bridge_lock raw_lock;
-    struct fsn_file_handle *handle;
+    int fd;
     struct fsn_fuse_session *session;
     int result;
 
@@ -761,13 +691,14 @@ static int fsn_fuse_lock(const char *path, struct fuse_file_info *fi, int cmd, s
         return -ENOENT;
     }
 
-    handle = fsn_get_file_handle(fi);
-    if (handle == NULL) {
+    /* FUSE calls release after the last operation using this handle. */
+    fd = fsn_daemon_lock_fd(session->daemon_state, fi->fh);
+    if (fd < 0) {
         fsn_daemon_record_lock(session->daemon_state, &request, &raw_lock, -EBADF);
         return -EBADF;
     }
 
-    result = fcntl(handle->backing_fd, cmd, lock);
+    result = fcntl(fd, cmd, lock);
     if (result != 0) {
         result = -errno;
     }
@@ -779,7 +710,7 @@ static int fsn_fuse_lock(const char *path, struct fuse_file_info *fi, int cmd, s
 static int fsn_fuse_flock(const char *path, struct fuse_file_info *fi, int op) {
     struct fsn_bridge_lookup lookup;
     struct fsn_bridge_request request;
-    struct fsn_file_handle *handle;
+    int fd;
     struct fsn_fuse_session *session;
     int result;
 
@@ -801,13 +732,14 @@ static int fsn_fuse_flock(const char *path, struct fuse_file_info *fi, int op) {
         return -ENOENT;
     }
 
-    handle = fsn_get_file_handle(fi);
-    if (handle == NULL) {
+    /* FUSE calls release after the last operation using this handle. */
+    fd = fsn_daemon_lock_fd(session->daemon_state, fi->fh);
+    if (fd < 0) {
         fsn_daemon_record_flock(session->daemon_state, &request, op, -EBADF);
         return -EBADF;
     }
 
-    result = flock(handle->backing_fd, op);
+    result = flock(fd, op);
     if (result != 0) {
         result = -errno;
     }
@@ -816,15 +748,19 @@ static int fsn_fuse_flock(const char *path, struct fuse_file_info *fi, int op) {
     return result;
 }
 
-#ifdef __APPLE__
 static int fsn_fuse_setxattr(
     const char *path,
     const char *name,
     const char *value,
     size_t size,
-    int flags,
-    uint32_t position
+    int flags
+#ifdef __APPLE__
+    , uint32_t position
 ) {
+#else
+) {
+    const uint32_t position = 0;
+#endif
     struct fsn_bridge_request request;
     struct fsn_fuse_session *session;
     int result;
@@ -845,9 +781,14 @@ static int fsn_fuse_getxattr(
     const char *path,
     const char *name,
     char *value,
-    size_t size,
-    uint32_t position
+    size_t size
+#ifdef __APPLE__
+    , uint32_t position
 ) {
+#else
+) {
+    const uint32_t position = 0;
+#endif
     struct fsn_bridge_request request;
     struct fsn_fuse_session *session;
     int result;
@@ -897,7 +838,6 @@ static int fsn_fuse_removexattr(const char *path, const char *name) {
     }
     return result;
 }
-#endif
 
 static int fsn_fuse_flush(const char *path, struct fuse_file_info *fi) {
     struct fsn_bridge_request request;
@@ -1012,15 +952,11 @@ static void fsn_fuse_configure_operations(struct fsn_fuse_session *session) {
     session->operations.chown = fsn_fuse_chown;
     session->operations.lock = fsn_fuse_lock;
     session->operations.flock = fsn_fuse_flock;
-#ifdef __APPLE__
     session->operations.setxattr = fsn_fuse_setxattr;
     session->operations.getxattr = fsn_fuse_getxattr;
     session->operations.listxattr = fsn_fuse_listxattr;
     session->operations.removexattr = fsn_fuse_removexattr;
     session->configured_operation_count = 25;
-#else
-    session->configured_operation_count = 21;
-#endif
     session->operations.flush = fsn_fuse_flush;
     session->operations.fsync = fsn_fuse_fsync;
     session->operations.rename = fsn_fuse_rename;
@@ -1325,14 +1261,6 @@ static int fsn_is_root_path(const char *path) {
     return path != NULL && strcmp(path, "/") == 0;
 }
 
-static int fsn_is_non_root_path(const char *path) {
-    return path != NULL && path[0] == '/' && path[1] != '\0';
-}
-
-static int fsn_is_transient_sidecar_path(const char *path) {
-    return path != NULL && strncmp(path, "/._", 3) == 0;
-}
-
 static int fsn_build_request(
     struct fsn_bridge_request *out,
     const char *path,
@@ -1467,58 +1395,4 @@ static void fsn_capture_lock(int cmd, const struct flock *lock, struct fsn_bridg
     out->pid = lock->l_pid;
     out->start = (int64_t)lock->l_start;
     out->len = (int64_t)lock->l_len;
-}
-
-static struct fsn_file_handle *fsn_create_file_handle(void) {
-    struct fsn_file_handle *handle = calloc(1, sizeof(*handle));
-
-    if (handle == NULL) {
-        return NULL;
-    }
-
-    handle->backing_fd = -1;
-    return handle;
-}
-
-static struct fsn_file_handle *fsn_get_file_handle(const struct fuse_file_info *fi) {
-    if (fi == NULL || fi->fh == 0) {
-        return NULL;
-    }
-
-    return (struct fsn_file_handle *)(uintptr_t)fi->fh;
-}
-
-static void fsn_clear_file_handle(struct fuse_file_info *fi) {
-    struct fsn_file_handle *handle;
-
-    if (fi == NULL || fi->fh == 0) {
-        return;
-    }
-
-    handle = (struct fsn_file_handle *)(uintptr_t)fi->fh;
-    if (handle != NULL) {
-        if (handle->backing_fd >= 0) {
-            close(handle->backing_fd);
-        }
-        free(handle);
-    }
-
-    fi->fh = 0;
-}
-
-static int fsn_open_runtime_fd(
-    const struct fsn_fuse_session *session,
-    const char *path,
-    int requested_flags,
-    int guarded
-) {
-    if (session == NULL || path == NULL) {
-        return -EINVAL;
-    }
-
-    if (guarded) {
-        return fsn_daemon_open_guarded_lock_fd(session->daemon_state, path, requested_flags);
-    }
-    (void)requested_flags;
-    return -ENOENT;
 }

@@ -27,9 +27,6 @@ jobs:
 
   build:
     runs-on: ubuntu-24.04
-    env:
-      ZIG_CACHE_DIR: ${{ github.workspace }}/.zig-cache
-      ZIG_BUILD_TARGET: x86_64-linux-gnu
 
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -42,9 +39,8 @@ jobs:
             pkg-config \
           ;
 
-      - uses: ./.github/actions/setup-zig
-        with:
-          zig-cache-dir: ${{ env.ZIG_CACHE_DIR }}
+      - name: Install pinned Rust toolchain
+        run: rustup show active-toolchain
 
       - run: ./tests/build.sh
 
@@ -54,14 +50,11 @@ jobs:
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
           name: file-snitch-linux
-          path: zig-out/bin/file-snitch
+          path: target/debug/file-snitch
           if-no-files-found: error
 
   build-macos:
     runs-on: macos-15
-    env:
-      ZIG_CACHE_DIR: ${{ github.workspace }}/.zig-cache
-      ZIG_BUILD_TARGET: aarch64-macos
 
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -71,9 +64,8 @@ jobs:
           ./scripts/vendor/extract-macfuse-sdk.sh \
             --output "$RUNNER_TEMP/macfuse-sdk"
 
-      - uses: ./.github/actions/setup-zig
-        with:
-          zig-cache-dir: ${{ env.ZIG_CACHE_DIR }}
+      - name: Install pinned Rust toolchain
+        run: rustup show active-toolchain
 
       - name: Build and test macOS
         run: |
@@ -92,7 +84,7 @@ jobs:
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
           name: file-snitch-macos-arm64
-          path: zig-out/bin/file-snitch
+          path: target/debug/file-snitch
           if-no-files-found: error
 
   smoke-linux:
@@ -111,8 +103,8 @@ jobs:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: file-snitch-linux
-          path: zig-out/bin
-      - run: chmod +x zig-out/bin/file-snitch
+          path: target/debug
+      - run: chmod +x target/debug/file-snitch
 
       - name: Setup FUSE
         run: |

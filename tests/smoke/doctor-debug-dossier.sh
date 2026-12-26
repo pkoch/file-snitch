@@ -39,8 +39,8 @@ main() {
   grep -F "# File Snitch Debug Dossier" "$dossier_path" >/dev/null || fail "expected dossier header"
   grep -F "## Tool Versions" "$dossier_path" >/dev/null || fail "expected tool version section"
   grep -F "## Policy Summary" "$dossier_path" >/dev/null || fail "expected policy summary section"
-  grep -F 'path: `~/.kube/config`' "$dossier_path" >/dev/null || fail "expected dossier to redact the home path"
-  grep -F 'store_backend: `pass`' "$dossier_path" >/dev/null || fail "expected dossier to mention the store backend"
+  grep -F "path: \`~/.kube/config\`" "$dossier_path" >/dev/null || fail "expected dossier to redact the home path"
+  grep -F "store_backend: \`pass\`" "$dossier_path" >/dev/null || fail "expected dossier to mention the store backend"
   grep -F "## Doctor Output" "$dossier_path" >/dev/null || fail "expected doctor output section"
 
   if grep -F "plain kube config" "$dossier_path" >/dev/null 2>&1; then

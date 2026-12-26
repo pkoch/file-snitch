@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- Switched source builds to Rust and Cargo while retaining version 1 policies,
+  stored objects, and the local agent protocol.
+- Kept open files mounted when only remembered decisions changed.
+
 ### Fixed
 
 - Fixed a potential crash when `file-snitch enroll` cleaned up its target path.

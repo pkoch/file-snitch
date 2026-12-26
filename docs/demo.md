@@ -11,11 +11,11 @@ Set up the [build dependencies](./development.md#native-setup), including a
 working FUSE runtime. The demo also needs `tmux` and Python 3.
 
 ```bash
-zig build
+cargo build --locked
 ./scripts/demo/demo-session.sh
 ```
 
-The script uses `zig-out/bin/file-snitch`; set `FILE_SNITCH_BIN` to try another
+The script uses `target/debug/file-snitch`; set `FILE_SNITCH_BIN` to try another
 build. It uses sample contents and a fake store rather than your real secrets.
 It leaves its temporary home in place and prints dossier/log locations at the
 end for inspection.

@@ -6,7 +6,7 @@ assets_dir="$repo_root/docs/assets"
 cast_path="$assets_dir/demo.cast"
 gif_path="$assets_dir/demo.gif"
 
-for tool in zig asciinema agg; do
+for tool in cargo asciinema agg; do
   if ! command -v "$tool" >/dev/null 2>&1; then
     echo "missing required tool: $tool" >&2
     exit 1
@@ -17,7 +17,7 @@ mkdir -p "$assets_dir"
 
 cd "$repo_root"
 
-zig build
+cargo build
 
 asciinema rec \
   --overwrite \

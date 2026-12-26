@@ -2,22 +2,12 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
-target_args=()
-
-if [[ -n "${ZIG_BUILD_TARGET:-}" ]]; then
-  target_args=(-Dtarget="$ZIG_BUILD_TARGET")
-fi
-
 cd "$repo_root"
 
-echo "==> zig build"
-zig build "${target_args[@]}"
-
-echo "==> zig build test"
-zig build test "${target_args[@]}"
-
-echo "==> zig build compile-commands"
-zig build compile-commands "${target_args[@]}"
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo build --locked
+cargo test --locked
 
 echo "==> release source tarball sanity"
 release_check_dir="$(mktemp -d "${TMPDIR:-/tmp}/file-snitch-release-source-check.XXXXXX")"
@@ -27,5 +17,6 @@ python3 ./scripts/release/build-release-source-tarball.py \
   --output "$release_check_dir/source.tar.gz"
 tar -tzf "$release_check_dir/source.tar.gz" | grep -Fx "file-snitch-$(cat VERSION)/scripts/release/build-release-artifact.sh" >/dev/null
 tar -tzf "$release_check_dir/source.tar.gz" | grep -Fx "file-snitch-$(cat VERSION)/scripts/vendor/extract-macfuse-sdk.sh" >/dev/null
-rm -rf "$release_check_dir"
-trap - EXIT
+for source in Cargo.toml Cargo.lock rust-toolchain.toml build.rs src/main.rs; do
+  tar -tzf "$release_check_dir/source.tar.gz" | grep -Fx "file-snitch-$(cat VERSION)/$source" >/dev/null
+done
