@@ -13,9 +13,11 @@ use std::{
     fs::{File, OpenOptions},
     io::{self, Write},
     os::unix::fs::OpenOptionsExt,
-    path::Path,
+    path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard},
 };
 
+pub type State = Mutex<Model>;
 pub type FsResult<T = i32> = Result<T, i32>;
 
 pub struct Caller<'a> {
@@ -74,6 +76,14 @@ struct Grant {
     pid: u32,
     inode: u64,
     access: i32,
+}
+
+struct Evaluation {
+    outcome: Outcome,
+    path: PathBuf,
+    audit_path: String,
+    display: String,
+    can_ask: bool,
 }
 
 pub struct Model {
@@ -162,13 +172,7 @@ impl Model {
         Ok(())
     }
 
-    fn authorize(
-        &mut self,
-        c: &Caller,
-        class: Class,
-        operation: &str,
-        label: &str,
-    ) -> FsResult<()> {
+    fn evaluate(&mut self, c: &Caller, class: Class, label: &str) -> Evaluation {
         if let Err(e) = self.refresh() {
             eprintln!("warn: retaining previous policy: {e}")
         }
@@ -178,46 +182,20 @@ impl Model {
             .and_then(|n| n.entry.as_ref())
             .map(|e| e.path.as_path())
             .unwrap_or(Path::new(c.path));
-        let exe = c.exe.as_deref();
-        let outcome = self
-            .policy
-            .evaluate(self.mode, path, exe, class, Utc::now());
-        let audit_path = format!("{label} {}", path.display());
-        match outcome {
-            Outcome::Allow => return Ok(()),
-            Outcome::Deny => c.audit("policy", &audit_path, 2, json!({})),
-            Outcome::Prompt => {
-                let result = if self.mode == Outcome::Prompt {
-                    let display = format!("{label} {}", self.paths.relative(path));
-                    agent::ask(
-                        &self.paths,
-                        agent::Request {
-                            path,
-                            class,
-                            operation,
-                            label: &display,
-                            pid: c.pid,
-                            exe,
-                        },
-                    )
-                    .unwrap_or_else(|e| {
-                        eprintln!("warn: agent unavailable: {e}");
-                        agent::Answer::Unavailable
-                    })
-                } else {
-                    agent::Answer::Unavailable
-                };
-                c.audit("prompt", &audit_path, result as i32, json!({}));
-                if result == agent::Answer::Allow {
-                    return Ok(());
-                }
-            }
+        Evaluation {
+            outcome: self
+                .policy
+                .evaluate(self.mode, path, c.exe.as_deref(), class, Utc::now()),
+            path: path.to_path_buf(),
+            audit_path: format!("{label} {}", path.display()),
+            display: format!("{label} {}", self.paths.relative(path)),
+            can_ask: self.mode == Outcome::Prompt,
         }
-        Err(libc::EACCES)
     }
 
-    pub fn open(&mut self, c: &Caller, flags: i32) -> FsResult<u64> {
-        if !self.nodes.contains_key(c.path) {
+    pub fn open(state: &State, c: &Caller, flags: i32) -> FsResult<u64> {
+        let mut model = state.lock().unwrap();
+        if !model.nodes.contains_key(c.path) {
             return Err(libc::ENOENT);
         }
         let class = if flags & (libc::O_ACCMODE | libc::O_TRUNC) == 0 {
@@ -225,16 +203,20 @@ impl Model {
         } else {
             Class::WriteCapable
         };
-        self.authorize(c, class, "open", &label("open", flags))?;
-        let anchor = self.nodes[c.path]
+        model = authorize(state, model, c, class, "open", &label("open", flags))?;
+        // A prompt releases the model lock, so revalidate the node before use.
+        if !model.nodes.contains_key(c.path) {
+            return Err(libc::ENOENT);
+        }
+        let anchor = model.nodes[c.path]
             .entry
             .as_ref()
-            .map(|_| self.anchor(c.path))
+            .map(|_| model.anchor(c.path))
             .transpose()?;
         if flags & libc::O_TRUNC != 0 && flags & libc::O_ACCMODE != libc::O_RDONLY {
-            self.modify(c.path, true, |o| o.data.clear())?;
+            model.modify(c.path, true, |o| o.data.clear())?;
         }
-        Ok(self.grant(c, flags, anchor))
+        Ok(model.grant(c, flags, anchor))
     }
 
     fn grant(&mut self, c: &Caller, flags: i32, anchor: Option<File>) -> u64 {
@@ -263,17 +245,24 @@ impl Model {
         self.grants.remove(&handle);
     }
 
-    fn check(&mut self, c: &Caller, handle: u64, write: bool, truncate: bool) -> FsResult<()> {
-        let inode = self.nodes.get(c.path).ok_or(libc::ENOENT)?.inode;
+    fn check<'a>(
+        state: &'a State,
+        model: MutexGuard<'a, Model>,
+        c: &Caller,
+        handle: u64,
+        write: bool,
+        truncate: bool,
+    ) -> FsResult<MutexGuard<'a, Model>> {
+        let inode = model.nodes.get(c.path).ok_or(libc::ENOENT)?.inode;
         let matches = |g: &Grant| g.pid == c.pid && g.inode == inode;
-        if let Some(g) = self.grants.get(&handle).filter(|g| matches(g)) {
+        if let Some(g) = model.grants.get(&handle).filter(|g| matches(g)) {
             let required = if write {
                 libc::O_WRONLY
             } else {
                 libc::O_RDONLY
             };
             return if g.access == libc::O_RDWR || g.access == required {
-                Ok(())
+                Ok(model)
             } else {
                 Err(libc::EBADF)
             };
@@ -281,26 +270,36 @@ impl Model {
         // macFUSE can omit the handle on truncate.
         if truncate
             && handle == 0
-            && self
+            && model
                 .grants
                 .values()
                 .any(|g| matches(g) && g.access != libc::O_RDONLY)
         {
-            return Ok(());
+            return Ok(model);
         }
         let (class, label) = if write {
             (Class::WriteCapable, "write")
         } else {
             (Class::ReadLike, "read")
         };
-        self.authorize(c, class, "open", label)
+        authorize(state, model, c, class, "open", label)
     }
 
-    pub fn read(&mut self, c: &Caller, handle: u64, offset: u64) -> FsResult<&[u8]> {
-        self.check(c, handle, false, false)?;
-        let object = &mut self.nodes.get_mut(c.path).unwrap().object;
+    pub fn read(
+        state: &State,
+        c: &Caller,
+        handle: u64,
+        offset: u64,
+        buf: &mut [u8],
+    ) -> FsResult<usize> {
+        let model = state.lock().unwrap();
+        let mut model = Self::check(state, model, c, handle, false, false)?;
+        let object = &mut model.nodes.get_mut(c.path).ok_or(libc::ENOENT)?.object;
         object.atime_nsec = store::now();
-        Ok(object.data.get(offset as usize..).unwrap_or_default())
+        let bytes = object.data.get(offset as usize..).unwrap_or_default();
+        let n = bytes.len().min(buf.len());
+        buf[..n].copy_from_slice(&bytes[..n]);
+        Ok(n)
     }
 
     // Publish a replacement only after pass accepts it. Errors leave the live
@@ -321,14 +320,15 @@ impl Model {
         Ok(0)
     }
 
-    pub fn write(&mut self, c: &Caller, handle: u64, offset: u64, bytes: &[u8]) -> FsResult {
-        self.check(c, handle, true, false)?;
+    pub fn write(state: &State, c: &Caller, handle: u64, offset: u64, bytes: &[u8]) -> FsResult {
+        let model = state.lock().unwrap();
+        let mut model = Self::check(state, model, c, handle, true, false)?;
         let start = usize::try_from(offset).map_err(|_| libc::EFBIG)?;
         let end = start
             .checked_add(bytes.len())
             .filter(|&n| n <= store::LIMIT)
             .ok_or(libc::EFBIG)?;
-        self.modify(c.path, true, |o| {
+        model.modify(c.path, true, |o| {
             if end > o.data.len() {
                 o.data.resize(end, 0)
             }
@@ -337,20 +337,22 @@ impl Model {
         Ok(bytes.len() as i32)
     }
 
-    pub fn truncate(&mut self, c: &Caller, handle: u64, size: u64) -> FsResult {
-        self.check(c, handle, true, true)?;
+    pub fn truncate(state: &State, c: &Caller, handle: u64, size: u64) -> FsResult {
+        let model = state.lock().unwrap();
+        let mut model = Self::check(state, model, c, handle, true, true)?;
         if size > store::LIMIT as u64 {
             return Err(libc::EFBIG);
         }
-        self.modify(c.path, true, |o| o.data.resize(size as usize, 0))
+        model.modify(c.path, true, |o| o.data.resize(size as usize, 0))
     }
 
-    pub fn metadata(&mut self, c: &Caller, change: impl FnOnce(&mut Object)) -> FsResult {
-        if !self.nodes.contains_key(c.path) {
+    pub fn metadata(state: &State, c: &Caller, change: impl FnOnce(&mut Object)) -> FsResult {
+        let model = state.lock().unwrap();
+        if !model.nodes.contains_key(c.path) {
             return Err(libc::ENOENT);
         }
-        self.authorize(c, Class::WriteCapable, "metadata", "metadata")?;
-        self.modify(c.path, false, change)
+        let mut model = authorize(state, model, c, Class::WriteCapable, "metadata", "metadata")?;
+        model.modify(c.path, false, change)
     }
 
     pub fn anchor(&self, path: &str) -> FsResult<File> {
@@ -372,76 +374,170 @@ impl Model {
             .map_err(|e| io_error(e.into()))
     }
 
-    pub fn xattr(&mut self, c: &Caller) -> FsResult<File> {
-        self.authorize(c, Class::WriteCapable, "metadata", "xattr")?;
-        self.anchor(c.path)
+    pub fn xattr(state: &State, c: &Caller) -> FsResult<File> {
+        let model = state.lock().unwrap();
+        let model = authorize(state, model, c, Class::WriteCapable, "metadata", "xattr")?;
+        model.anchor(c.path)
     }
 
-    pub fn create(&mut self, c: &Caller, mode: u32, flags: i32) -> FsResult<u64> {
-        if self.nodes.contains_key(c.path) {
+    pub fn create(state: &State, c: &Caller, mode: u32, flags: i32) -> FsResult<u64> {
+        let mut model = state.lock().unwrap();
+        if model.nodes.contains_key(c.path) {
             return Err(libc::EEXIST);
         }
         if !transient(c.path) {
             return Err(libc::EOPNOTSUPP);
         }
-        self.authorize(c, Class::WriteCapable, "create", &label("create", flags))?;
-        self.nodes.insert(
+        model = authorize(
+            state,
+            model,
+            c,
+            Class::WriteCapable,
+            "create",
+            &label("create", flags),
+        )?;
+        // Revalidate in case another callback created this path during a prompt.
+        if model.nodes.contains_key(c.path) {
+            return Err(libc::EEXIST);
+        }
+        let inode = model.next_inode;
+        model.next_inode += 1;
+        model.nodes.insert(
             c.path.into(),
             Node {
-                inode: self.next_inode,
+                inode,
                 object: Object::empty(mode, c.uid, c.gid),
                 changed: store::now(),
                 entry: None,
             },
         );
-        self.next_inode += 1;
-        Ok(self.grant(c, flags, None))
+        Ok(model.grant(c, flags, None))
     }
 
-    pub fn rename(&mut self, c: &Caller, to: &str) -> FsResult {
+    pub fn rename(state: &State, c: &Caller, to: &str) -> FsResult {
         if c.path == to {
             return Ok(0);
         }
-        if !self.nodes.contains_key(c.path) {
+        let model = state.lock().unwrap();
+        if !model.nodes.contains_key(c.path) {
             return Err(libc::ENOENT);
         }
         if !transient(c.path) || !transient(to) {
             return Err(libc::EINVAL);
         }
-        self.authorize(c, Class::WriteCapable, "rename", "rename")?;
-        self.authorize(
-            &Caller {
-                path: to,
-                exe: c.exe.clone(),
-                ..*c
-            },
+        let model = authorize(state, model, c, Class::WriteCapable, "rename", "rename")?;
+        if !model.nodes.contains_key(c.path) {
+            return Err(libc::ENOENT);
+        }
+        if !transient(c.path) || !transient(to) {
+            return Err(libc::EINVAL);
+        }
+        let target = Caller {
+            path: to,
+            exe: c.exe.clone(),
+            ..*c
+        };
+        let mut model = authorize(
+            state,
+            model,
+            &target,
             Class::WriteCapable,
             "rename",
             "rename",
         )?;
-        let mut node = self.nodes.remove(c.path).unwrap();
-        node.changed = store::now();
-        self.nodes.insert(to.into(), node);
-        Ok(0)
-    }
-
-    pub fn unlink(&mut self, c: &Caller) -> FsResult {
-        if !self.nodes.contains_key(c.path) {
+        if !model.nodes.contains_key(c.path) {
             return Err(libc::ENOENT);
         }
-        self.authorize(c, Class::WriteCapable, "unlink", "delete")?;
-        if let Some(entry) = &self.nodes[c.path].entry {
-            store::remove(&entry.object_id).map_err(io_error)?
+        if !transient(c.path) || !transient(to) {
+            return Err(libc::EINVAL);
         }
-        self.nodes.remove(c.path);
+        let mut node = model.nodes.remove(c.path).ok_or(libc::ENOENT)?;
+        node.changed = store::now();
+        model.nodes.insert(to.into(), node);
         Ok(0)
     }
 
-    pub fn sync(&self, path: &str) -> FsResult {
-        let node = self.nodes.get(path).ok_or(libc::ENOENT)?;
+    pub fn unlink(state: &State, c: &Caller) -> FsResult {
+        let model = state.lock().unwrap();
+        if !model.nodes.contains_key(c.path) {
+            return Err(libc::ENOENT);
+        }
+        let mut model = authorize(state, model, c, Class::WriteCapable, "unlink", "delete")?;
+        if let Some(entry) = model.nodes.get(c.path).and_then(|n| n.entry.as_ref()) {
+            store::remove(&entry.object_id).map_err(io_error)?
+        }
+        model.nodes.remove(c.path).ok_or(libc::ENOENT)?;
+        Ok(0)
+    }
+
+    pub fn sync(state: &State, path: &str) -> FsResult {
+        let model = state.lock().unwrap();
+        let node = model.nodes.get(path).ok_or(libc::ENOENT)?;
         if let Some(e) = &node.entry {
             store::put(&e.object_id, &node.object).map_err(io_error)?
         }
         Ok(0)
+    }
+}
+
+/// Check access with the model lock held except while awaiting an agent
+/// decision. Returns the reacquired guard so the caller can act on the
+/// revalidated state; callers must still recheck their own preconditions.
+fn authorize<'a>(
+    state: &'a State,
+    mut model: MutexGuard<'a, Model>,
+    c: &Caller,
+    class: Class,
+    operation: &str,
+    label: &str,
+) -> FsResult<MutexGuard<'a, Model>> {
+    let evaluation = model.evaluate(c, class, label);
+    match evaluation.outcome {
+        Outcome::Allow => return Ok(model),
+        Outcome::Deny => {
+            c.audit("policy", &evaluation.audit_path, 2, json!({}));
+            return Err(libc::EACCES);
+        }
+        Outcome::Prompt => {}
+    }
+    // Other callbacks must be able to use the model (including existing
+    // grants) while the user is answering the prompt.
+    let paths = model.paths.clone();
+    let exe = c.exe.clone();
+    drop(model);
+    let answer = if evaluation.can_ask {
+        agent::ask(
+            &paths,
+            agent::Request {
+                path: &evaluation.path,
+                class,
+                operation,
+                label: &evaluation.display,
+                pid: c.pid,
+                exe: exe.as_deref(),
+            },
+        )
+        .unwrap_or_else(|e| {
+            eprintln!("warn: agent unavailable: {e}");
+            agent::Answer::Unavailable
+        })
+    } else {
+        agent::Answer::Unavailable
+    };
+    c.audit("prompt", &evaluation.audit_path, answer as i32, json!({}));
+    let mut model = state.lock().unwrap();
+    if answer != agent::Answer::Allow {
+        return Err(libc::EACCES);
+    }
+    // A policy reload or remembered decision may have arrived during the
+    // prompt, so re-evaluate before permitting the operation.
+    let evaluation = model.evaluate(c, class, label);
+    match evaluation.outcome {
+        Outcome::Allow => Ok(model),
+        Outcome::Deny => {
+            c.audit("policy", &evaluation.audit_path, 2, json!({}));
+            Err(libc::EACCES)
+        }
+        Outcome::Prompt => Ok(model),
     }
 }

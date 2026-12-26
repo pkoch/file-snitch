@@ -1,7 +1,7 @@
 //! ABI shared with c/libfuse_shim.c. The foreground session joins all worker
 //! threads before returning. C borrows the state for that interval and all
 //! request pointers and buffers are valid only during the callback.
-use crate::filesystem::{Caller, FsResult, Model};
+use crate::filesystem::{Caller, FsResult, Model, State};
 use anyhow::{Result, ensure};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -9,10 +9,7 @@ use std::{
     ffi::{CStr, CString, c_char, c_void},
     os::{fd::AsRawFd, unix::ffi::OsStrExt},
     path::Path,
-    sync::Mutex,
 };
-
-type State = Mutex<Model>;
 
 #[repr(C)]
 struct Config {
@@ -52,7 +49,7 @@ pub fn version() -> Result<String> {
 
 pub fn mount(path: &Path, model: Model) -> Result<()> {
     let path = CString::new(path.as_os_str().as_bytes())?;
-    let state = Mutex::new(model);
+    let state = State::new(model);
     let config = Config {
         path: path.as_ptr(),
         state: (&raw const state).cast(),
@@ -168,7 +165,7 @@ fn call(
     r: &Request,
     action: &str,
     detail: Value,
-    op: impl FnOnce(&mut Model, &Caller) -> FsResult,
+    op: impl FnOnce(&State, &Caller) -> FsResult,
 ) -> i32 {
     let Ok(path) = unsafe { CStr::from_ptr(r.path) }.to_str() else {
         return -libc::EINVAL;
@@ -180,7 +177,7 @@ fn call(
         gid: r.gid,
         exe: executable(r.pid),
     };
-    let result = errno(op(&mut state.lock().unwrap(), &c));
+    let result = errno(op(state, &c));
     if !action.is_empty() {
         c.audit(action, path, result, detail)
     }
@@ -261,8 +258,8 @@ extern "C" fn fsn_daemon_lock_fd(s: &State, handle: u64) -> i32 {
 
 #[unsafe(no_mangle)]
 extern "C" fn fsn_daemon_open(s: &State, r: &Request, i: &mut Info) -> i32 {
-    call(s, r, "", Value::Null, |m, c| {
-        i.fh = m.open(c, i.flags)?;
+    call(s, r, "", Value::Null, |s, c| {
+        i.fh = Model::open(s, c, i.flags)?;
         c.audit("open", c.path, 0, json!({"file_info":i}));
         Ok(0)
     })
@@ -270,8 +267,8 @@ extern "C" fn fsn_daemon_open(s: &State, r: &Request, i: &mut Info) -> i32 {
 
 #[unsafe(no_mangle)]
 extern "C" fn fsn_daemon_record_release(s: &State, r: &Request, i: &Info, result: i32) -> i32 {
-    call(s, r, "release", json!({"file_info":i}), |m, _| {
-        m.release(i.fh);
+    call(s, r, "release", json!({"file_info":i}), |s, _| {
+        s.lock().unwrap().release(i.fh);
         Ok(result)
     })
 }
@@ -285,12 +282,10 @@ extern "C" fn fsn_daemon_read(
     size: usize,
     buf: *mut u8,
 ) -> i32 {
-    call(s, r, "read", json!({}), |m, c| {
-        let bytes = m.read(c, i.fh, offset)?;
-        let n = bytes.len().min(size);
+    call(s, r, "read", json!({}), |s, c| {
         // FUSE supplies writable storage, which may be uninitialized.
-        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), buf, n) }
-        Ok(n as i32)
+        let buf = unsafe { std::slice::from_raw_parts_mut(buf, size) };
+        Ok(Model::read(s, c, i.fh, offset, buf)? as i32)
     })
 }
 
@@ -303,8 +298,8 @@ extern "C" fn fsn_daemon_write(
     size: usize,
     buf: *const u8,
 ) -> i32 {
-    call(s, r, "write", json!({}), |m, c| {
-        m.write(c, i.fh, offset, unsafe {
+    call(s, r, "write", json!({}), |s, c| {
+        Model::write(s, c, i.fh, offset, unsafe {
             std::slice::from_raw_parts(buf, size)
         })
     })
@@ -312,15 +307,15 @@ extern "C" fn fsn_daemon_write(
 
 #[unsafe(no_mangle)]
 extern "C" fn fsn_daemon_truncate(s: &State, r: &Request, i: Option<&Info>, size: u64) -> i32 {
-    call(s, r, "truncate", json!({}), |m, c| {
-        m.truncate(c, i.map_or(0, |i| i.fh), size)
+    call(s, r, "truncate", json!({}), |s, c| {
+        Model::truncate(s, c, i.map_or(0, |i| i.fh), size)
     })
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn fsn_daemon_create(s: &State, r: &Request, mode: u32, i: &mut Info) -> i32 {
-    call(s, r, "create", json!({}), |m, c| {
-        i.fh = m.create(c, mode, i.flags)?;
+    call(s, r, "create", json!({}), |s, c| {
+        i.fh = Model::create(s, c, mode, i.flags)?;
         c.audit("open", c.path, 0, json!({"file_info":i}));
         Ok(0)
     })
@@ -337,7 +332,7 @@ extern "C" fn fsn_daemon_rmdir(_: &State, _: &Request) -> i32 {
 
 #[unsafe(no_mangle)]
 extern "C" fn fsn_daemon_unlink(s: &State, r: &Request) -> i32 {
-    call(s, r, "unlink", json!({}), |m, c| m.unlink(c))
+    call(s, r, "unlink", json!({}), Model::unlink)
 }
 
 #[unsafe(no_mangle)]
@@ -351,21 +346,21 @@ extern "C" fn fsn_daemon_rename(s: &State, r: &Request, to: *const c_char) -> i3
         r,
         "rename",
         json!({"rename":{"from":from,"to":to}}),
-        |m, c| m.rename(c, to),
+        |s, c| Model::rename(s, c, to),
     )
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn fsn_daemon_chmod(s: &State, r: &Request, mode: u32) -> i32 {
-    call(s, r, "chmod", json!({}), |m, c| {
-        m.metadata(c, |o| o.mode = mode & 0o777)
+    call(s, r, "chmod", json!({}), |s, c| {
+        Model::metadata(s, c, |o| o.mode = mode & 0o777)
     })
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn fsn_daemon_chown(s: &State, r: &Request, uid: u32, gid: u32) -> i32 {
-    call(s, r, "chown", json!({}), |m, c| {
-        m.metadata(c, |o| {
+    call(s, r, "chown", json!({}), |s, c| {
+        Model::metadata(s, c, |o| {
             if uid != u32::MAX {
                 o.uid = uid
             }
@@ -378,7 +373,9 @@ extern "C" fn fsn_daemon_chown(s: &State, r: &Request, uid: u32, gid: u32) -> i3
 
 #[unsafe(no_mangle)]
 extern "C" fn fsn_daemon_flush(s: &State, r: &Request, i: &Info) -> i32 {
-    call(s, r, "flush", json!({"file_info":i}), |m, c| m.sync(c.path))
+    call(s, r, "flush", json!({"file_info":i}), |s, c| {
+        Model::sync(s, c.path)
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -388,7 +385,7 @@ extern "C" fn fsn_daemon_fsync(s: &State, r: &Request, i: &Info, data: u8) -> i3
         r,
         "fsync",
         json!({"file_info":i,"fsync":{"datasync":data!=0}}),
-        |m, c| m.sync(c.path),
+        |s, c| Model::sync(s, c.path),
     )
 }
 
@@ -415,8 +412,8 @@ fn xattr(
     details: Value,
     op: impl FnOnce(i32) -> isize,
 ) -> i32 {
-    call(s, r, action, json!({"xattr":details}), |m, c| {
-        let anchor = m.xattr(c)?;
+    call(s, r, action, json!({"xattr":details}), |s, c| {
+        let anchor = Model::xattr(s, c)?;
         let result = op(anchor.as_raw_fd());
         if result < 0 {
             Err(std::io::Error::last_os_error()
@@ -501,6 +498,7 @@ mod tests {
         policy::{Class, Decision, Outcome, Policy},
         store::Object,
     };
+    use std::{os::unix::net::UnixListener, sync::mpsc, thread, time::Duration};
 
     fn request(path: &CStr) -> Request {
         Request {
@@ -655,5 +653,136 @@ mod tests {
         assert_eq!(open(), -libc::EACCES);
         paths.save(&Policy::default()).unwrap();
         assert_eq!(open(), 0);
+    }
+
+    fn prompt_agent(
+        socket: &Path,
+    ) -> (
+        thread::JoinHandle<()>,
+        mpsc::Receiver<()>,
+        mpsc::Sender<&'static str>,
+    ) {
+        let listener = UnixListener::bind(socket).unwrap();
+        let (prompt_tx, prompted) = mpsc::channel();
+        let (answer, answer_rx) = mpsc::channel();
+        let agent = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            stream
+                .set_write_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            crate::agent::send(&stream, "hello", "agent", json!({})).unwrap();
+            let welcome = crate::agent::frame(&stream).unwrap();
+            assert_eq!(welcome["type"], "welcome");
+            let decide = crate::agent::frame(&stream).unwrap();
+            assert_eq!(decide["type"], "decide");
+            prompt_tx.send(()).unwrap();
+            let outcome = answer_rx.recv().unwrap();
+            crate::agent::send(
+                &stream,
+                "decision",
+                decide["request_id"].as_str().unwrap(),
+                json!({"outcome":outcome,"reason":"test","remember":{"kind":"none"}}),
+            )
+            .unwrap();
+        });
+        (agent, prompted, answer)
+    }
+
+    #[test]
+    fn prompt_releases_model_mutex_for_other_callbacks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = crate::test_paths(tmp.path());
+        let state = state(tmp.path(), Outcome::Allow);
+        let req = request(c"/one");
+        let mut info = Info {
+            flags: libc::O_RDONLY,
+            ..Info::default()
+        };
+        assert_eq!(fsn_daemon_open(&state, &req, &mut info), 0);
+        state.lock().unwrap().set_mode(Outcome::Prompt);
+        let (agent, prompted, answer) = prompt_agent(&paths.socket);
+
+        let (open_tx, open_rx) = mpsc::channel();
+        let (probe_tx, probe_rx) = mpsc::channel();
+        let shared = &state;
+        thread::scope(|scope| {
+            let opener = scope.spawn(move || {
+                let code = fsn_daemon_open(shared, &request(c"/two"), &mut Info::default());
+                open_tx.send(code).unwrap();
+            });
+            prompted.recv_timeout(Duration::from_secs(2)).unwrap();
+
+            let handle = info.fh;
+            let probe = scope.spawn(move || {
+                let mut lookup = Lookup::default();
+                let code = fsn_daemon_lookup_path(shared, c"/one".as_ptr(), &mut lookup);
+                let req = request(c"/one");
+                let info = Info {
+                    fh: handle,
+                    ..Info::default()
+                };
+                let mut data = [0; 10];
+                let read = fsn_daemon_read(shared, &req, &info, 0, 10, data.as_mut_ptr());
+                probe_tx.send((code, read, data[..6].to_vec())).unwrap();
+            });
+            let (code, read, data) = probe_rx
+                .recv_timeout(Duration::from_millis(500))
+                .expect("prompt must not hold the model mutex");
+            assert_eq!(code, 0);
+            assert_eq!(read, 6);
+            assert_eq!(data, b"secret");
+            probe.join().unwrap();
+
+            answer.send("allow").unwrap();
+            assert_eq!(open_rx.recv_timeout(Duration::from_secs(2)).unwrap(), 0);
+            opener.join().unwrap();
+        });
+        agent.join().unwrap();
+    }
+
+    #[test]
+    fn prompt_revalidates_policy_after_answer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = crate::test_paths(tmp.path());
+        let state = state(tmp.path(), Outcome::Prompt);
+        let req = request(c"/one");
+        let target = paths.home.join("secret");
+        state.lock().unwrap().nodes.get_mut("/one").unwrap().entry =
+            Some(crate::policy::Enrollment {
+                path: target.clone(),
+                object_id: "one".into(),
+            });
+        let (agent, prompted, answer) = prompt_agent(&paths.socket);
+
+        let (open_tx, open_rx) = mpsc::channel();
+        let shared = &state;
+        thread::scope(|scope| {
+            let opener = scope.spawn(move || {
+                let code = fsn_daemon_open(shared, &request(c"/one"), &mut Info::default());
+                open_tx.send(code).unwrap();
+            });
+            prompted.recv_timeout(Duration::from_secs(2)).unwrap();
+
+            let mut p = Policy::default();
+            p.upsert(Decision {
+                executable_path: executable(req.pid).unwrap(),
+                path: target,
+                approval_class: Class::ReadLike,
+                outcome: Outcome::Deny,
+                expires_at: None,
+            });
+            paths.save(&p).unwrap();
+            answer.send("allow").unwrap();
+
+            assert_eq!(
+                open_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+                -libc::EACCES
+            );
+            opener.join().unwrap();
+        });
+        agent.join().unwrap();
     }
 }

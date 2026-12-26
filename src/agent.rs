@@ -70,7 +70,12 @@ fn id() -> Result<String> {
     Ok(String::from_utf8(ulid.to_vec())?)
 }
 
-fn send(mut stream: &UnixStream, kind: &str, id: &str, mut payload: Value) -> Result<()> {
+pub(crate) fn send(
+    mut stream: &UnixStream,
+    kind: &str,
+    id: &str,
+    mut payload: Value,
+) -> Result<()> {
     payload["protocol"] = json!(PROTOCOL);
     payload["version"] = json!("1.0");
     payload["type"] = json!(kind);
@@ -81,7 +86,7 @@ fn send(mut stream: &UnixStream, kind: &str, id: &str, mut payload: Value) -> Re
     Ok(())
 }
 
-fn frame(mut read: impl Read) -> Result<Value> {
+pub(crate) fn frame(mut read: impl Read) -> Result<Value> {
     let mut digits = String::new();
     loop {
         let mut b = [0];
@@ -114,12 +119,33 @@ fn receive(stream: &UnixStream, wait: Duration) -> Result<Value> {
     struct Timed<'a>(&'a UnixStream, Instant);
     impl Read for Timed<'_> {
         fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-            let remaining = self.1.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err(io::ErrorKind::TimedOut.into());
+            loop {
+                let remaining = self.1.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(io::ErrorKind::TimedOut.into());
+                }
+                let mut p = libc::pollfd {
+                    fd: self.0.as_raw_fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
+                let ms = remaining.as_millis().min(i32::MAX as u128) as i32;
+                let ready = unsafe { libc::poll(&mut p, 1, ms) };
+                if ready < 0 {
+                    let err = io::Error::last_os_error();
+                    if err.kind() == io::ErrorKind::Interrupted {
+                        continue;
+                    }
+                    return Err(err);
+                }
+                if ready == 0 {
+                    if Instant::now() >= self.1 {
+                        return Err(io::ErrorKind::TimedOut.into());
+                    }
+                    continue;
+                }
+                return self.0.read(buf);
             }
-            self.0.set_read_timeout(Some(remaining))?;
-            self.0.read(buf)
         }
     }
     frame(Timed(stream, Instant::now() + wait))
