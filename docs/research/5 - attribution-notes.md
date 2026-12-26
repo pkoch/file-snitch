@@ -6,7 +6,7 @@ How trustworthy are `pid`, `uid`, `gid`, and `executable_path` for policy decisi
 
 The current implementation gets:
 - `pid`, `uid`, `gid`, and `umask` from `fuse_get_context()` in the C shim
-- `executable_path` by resolving the `pid` in Zig
+- `executable_path` by resolving the `pid` in [the Rust callbacks](../../src/fuse.rs)
   - macOS: `proc_pidpath()`
   - Linux: `/proc/<pid>/exe`
 
@@ -15,7 +15,7 @@ It is whether the `pid` from `fuse_get_context()` is a trustworthy identity for 
 
 ## What was tested
 
-Simple live mount runs on both platforms using the current mutable path:
+The original spike tested these operations on live mounts on both platforms:
 
 1. read a seeded file with `cat`
 2. write a new file with shell redirection

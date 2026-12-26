@@ -27,9 +27,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- Refactored `build.zig` to use data-driven test configuration, reducing code
-  by 42% (99 lines removed). Unit tests are now defined in a compile-time
-  array with a single loop handling all test setup.
+- Consolidated unit test setup into a single loop over a compile-time table,
+  reducing the build script by 42% (99 lines).
 - Split large agent, filesystem, config, and policy command implementations
   into focused submodules while preserving the existing import surface.
 
@@ -42,7 +41,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- Fixed Linux release artifact builds with Zig 0.16 and glibc fortify enabled.
+- Fixed Linux release builds with glibc fortification enabled.
 
 ## [0.7.0] - 2026-04-28
 
@@ -180,8 +179,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- Changed Zig toolchain selection to use Anyzig and `build.zig.zon` instead of
-  the project-specific `zig-toolchain.json` checksum manifest.
+- Moved compiler version selection from a separate checksum manifest to the
+  package manifest.
 
 ### Fixed
 

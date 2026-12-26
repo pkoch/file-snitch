@@ -279,7 +279,7 @@ This lets the project preserve most of the current low-level work:
 - rename handling
 - prompt broker
 - audit pipeline
-- Zig/C seam
+- interface between the filesystem model and the C FUSE shim
 
 The big change is in the filesystem model and mount planning, not in the core interop strategy.
 

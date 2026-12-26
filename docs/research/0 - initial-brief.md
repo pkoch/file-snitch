@@ -144,7 +144,7 @@ Every mediated access should be logged with:
 
 ### Linux
 Use libfuse3 first.
-Primary implementation language should be Rust or Zig only if the FUSE bindings are mature enough; otherwise prefer C for the spike and switch later only if justified.
+Evaluate the maturity of the FUSE bindings before choosing a core language. Use C for the spike if the bindings would require substantial work.
 
 Need to verify:
 - reliable caller PID from fuse_get_context()
@@ -300,7 +300,7 @@ Target app tests:
 
 ## Open design choices to resolve early
 
-- Rust vs Zig vs C core
+- Core language and the boundary with the C FUSE API
 - Metadata store
 - whole-file encryption vs chunked encryption
 - explicit "protected directory enrollment" vs transparent path replacement

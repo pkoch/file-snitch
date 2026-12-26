@@ -4,7 +4,7 @@ Phase 1 closed with a live guarded-root verification on both macOS and Linux.
 
 ## What held up
 
-- A Zig-owned filesystem model with a thin C `libfuse` shim was the right split. The shim can stay focused on FUSE ABI translation, mount-loop plumbing, and syscall bridging while Zig owns policy, model state, prompting, and audit output.
+- Separating the filesystem model from the C `libfuse` shim kept policy, state, prompting, and audit output together. The shim handled FUSE ABI translation, the mount loop, and syscall bridging.
 - A file-only guarded root was the right spike scope. Explicitly rejecting `mkdir` and `rmdir` kept the interface honest and removed a large source of accidental complexity.
 - Smoke tests were enough to make the spike reproducible. The maintained scripts ended up being a better workflow artifact than a separate manual demo runner.
 
@@ -18,7 +18,7 @@ Phase 1 closed with a live guarded-root verification on both macOS and Linux.
 
 - macOS and Linux diverge enough that they must both be exercised for real, not inferred from one another.
 - Linux `libfuse3` required callback-signature changes relative to the macOS path, especially around `init`, `getattr`, `readdir`, `truncate`, `chmod`, `chown`, and `rename`.
-- The Linux live verification caught a real semantic bug: shell redirection depended on `O_TRUNC` during `open`, and the in-memory model initially ignored that. The fix belonged in the Zig filesystem layer, not in C.
+- Linux shell redirection exposed a bug in the in-memory filesystem model. It ignored `O_TRUNC` during `open`, so the fix belonged in the model.
 - Caller attribution quality is still not fully settled, especially on macOS. Actor path capture is useful, but attribution assumptions still need explicit validation in Phase 0.
 
 ## Product lessons
