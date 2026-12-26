@@ -26,7 +26,7 @@ Primary references:
 ## Phase 1: guarded-root spike
 
 Completed outputs:
-- Zig core plus thin C `libfuse` shim
+- filesystem model with a thin C `libfuse` shim
 - dry-run inspection path and one-level guarded-root filesystem
 - audit trail and policy engine
 - prompt allow/deny/timeout behavior

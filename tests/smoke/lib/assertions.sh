@@ -1,10 +1,11 @@
+# shellcheck shell=bash
 fail() {
   echo "$1" >&2
   echo "--- file-snitch log ---" >&2
   if [[ -f "${log_file:-non_existing_path}" ]]; then
     cat "$log_file" >&2 || true
   else
-    echo "log file not found: ${log_file:-'$log_file variable not set.'}"
+    echo "log file not found: ${log_file:-log_file variable not set.}"
   fi
   exit 1
 }

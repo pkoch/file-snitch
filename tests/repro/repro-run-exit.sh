@@ -2,7 +2,7 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
-binary="${FILE_SNITCH_BIN:-$repo_root/zig-out/bin/file-snitch}"
+binary="${FILE_SNITCH_BIN:-$repo_root/target/debug/file-snitch}"
 iterations=100
 ready_sleep="${READY_SLEEP_SECONDS:-0.3}"
 int_wait="${INT_WAIT_SECONDS:-2}"

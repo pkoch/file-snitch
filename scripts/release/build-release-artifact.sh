@@ -7,7 +7,6 @@ version=""
 platform=""
 output=""
 source_date_epoch=""
-target_args=()
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -47,11 +46,7 @@ trap cleanup EXIT
 
 install_prefix="$tmp_dir/install"
 
-mkdir -p "$install_prefix"
-
-if [[ -n "${ZIG_BUILD_TARGET:-}" ]]; then
-  target_args=(-Dtarget="$ZIG_BUILD_TARGET")
-fi
+mkdir -p "$install_prefix/bin"
 
 sdkroot_args=()
 if [[ "$(uname -s)" == "Darwin" && -z "${SDKROOT:-}" ]] && command -v xcrun >/dev/null 2>&1; then
@@ -65,9 +60,9 @@ env \
   ZERO_AR_DATE=1 \
   TZ=UTC \
   LC_ALL=C \
-  zig build -Doptimize=ReleaseSafe \
-    "${target_args[@]}" \
-    --prefix "$install_prefix"
+  RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$repo_root=." \
+  cargo build --locked --release
+cp "${CARGO_TARGET_DIR:-target}/release/file-snitch" "$install_prefix/bin/"
 
 case "$(uname -s)" in
   Darwin)

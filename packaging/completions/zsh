@@ -1,0 +1,101 @@
+#compdef file-snitch
+
+local -a commands
+commands=(agent run enroll unenroll status doctor completion services help version --help --version)
+
+if (( CURRENT == 2 )); then
+    compadd -- $commands
+    return
+fi
+
+case "${words[2]}" in
+    agent)
+        case "${words[CURRENT-1]}" in
+            --socket|--tty)
+                _files
+                return
+                ;;
+            --frontend)
+                compadd -- terminal-pinentry macos-ui linux-ui
+                return
+                ;;
+        esac
+        compadd -- --socket --frontend --tty
+        ;;
+    run)
+        case "${words[CURRENT-1]}" in
+            --policy)
+                _files
+                return
+                ;;
+        esac
+        if (( CURRENT == 3 )); then
+            compadd -- allow deny prompt --policy
+            return
+        fi
+        compadd -- --policy
+        ;;
+    enroll|unenroll)
+        case "${words[CURRENT-1]}" in
+            --policy)
+                _files
+                return
+                ;;
+        esac
+        if (( CURRENT == 3 )); then
+            _files
+            return
+        fi
+        compadd -- --policy
+        ;;
+    status)
+        case "${words[CURRENT-1]}" in
+            --policy)
+                _files
+                return
+                ;;
+        esac
+        compadd -- --policy
+        ;;
+    doctor)
+        case "${words[CURRENT-1]}" in
+            --policy|--export-debug-dossier)
+                _files
+                return
+                ;;
+        esac
+        compadd -- --policy --export-debug-dossier
+        ;;
+    completion)
+        if (( CURRENT == 3 )); then
+            compadd -- bash zsh fish
+        fi
+        ;;
+    services)
+        case "${words[CURRENT-1]}" in
+            --bin|--pass-bin|--output-dir)
+                _files
+                return
+                ;;
+            --platform)
+                compadd -- macos linux
+                return
+                ;;
+        esac
+        if (( CURRENT == 3 )); then
+            compadd -- render install uninstall
+            return
+        fi
+        case "${words[3]}" in
+            render)
+                compadd -- --platform --bin --pass-bin --output-dir
+                ;;
+            install)
+                compadd -- --platform --bin --pass-bin
+                ;;
+            uninstall)
+                compadd -- --platform
+                ;;
+        esac
+        ;;
+esac

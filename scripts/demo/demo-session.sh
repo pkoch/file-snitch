@@ -2,7 +2,7 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
-binary_path="${FILE_SNITCH_BIN:-$repo_root/zig-out/bin/file-snitch}"
+binary_path="${FILE_SNITCH_BIN:-$repo_root/target/debug/file-snitch}"
 session_name="file-snitch-demo-$$"
 
 source "$repo_root/tests/smoke/lib/run-fixture.sh"
@@ -38,7 +38,7 @@ require_tools() {
 
   if [[ ! -x "$binary_path" ]]; then
     echo "expected built file-snitch binary at $binary_path" >&2
-    echo "run \`zig build\` first or set FILE_SNITCH_BIN" >&2
+    echo "run \`cargo build\` first or set FILE_SNITCH_BIN" >&2
     exit 1
   fi
 
@@ -85,7 +85,7 @@ wait_for_file_contains() {
 
 wait_for_agent_socket() {
   local socket_path="$runtime_dir/file-snitch/agent.sock"
-  local attempts="${1:-100}"
+  local attempts=100
 
   for _ in $(seq 1 "$attempts"); do
     [[ -S "$socket_path" ]] && return

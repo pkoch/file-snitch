@@ -20,7 +20,7 @@ cleanup() {
 }
 
 wait_for_policy_cleanup() {
-  local attempts="${1:-100}"
+  local attempts=100
 
   for _ in $(seq 1 "$attempts"); do
     if ! grep -F "expires_at:" "$policy_file" >/dev/null 2>&1; then

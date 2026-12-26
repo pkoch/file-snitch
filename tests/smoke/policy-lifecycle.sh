@@ -56,7 +56,7 @@ main() {
   grep -F "projection: $home_dir/.local/state/file-snitch/projection for 1 enrollments" <<<"$doctor_output" >/dev/null || fail "expected doctor to report the projection root"
   grep -F "ok: FUSE runtime is available:" <<<"$doctor_output" >/dev/null || fail "expected doctor to validate the FUSE runtime"
   grep -F "ok: pass backend is usable: pass" <<<"$doctor_output" >/dev/null || fail "expected doctor to validate pass usability"
-  grep -F 'hint: start `file-snitch agent` or install the per-user agent service' <<<"$doctor_output" >/dev/null || fail "expected doctor to explain how to fix a missing agent socket"
+  grep -F "hint: start \`file-snitch agent\` or install the per-user agent service" <<<"$doctor_output" >/dev/null || fail "expected doctor to explain how to fix a missing agent socket"
   grep -F "warn: agent socket path is absent: $runtime_dir/file-snitch/agent.sock" <<<"$doctor_output" >/dev/null || fail "expected doctor to mention missing agent socket"
   grep -F "ok: guarded object exists in store: pass:file-snitch/$object_id" <<<"$doctor_output" >/dev/null || fail "expected doctor to validate the guarded object"
   grep -F "ok: target path currently absent: $home_dir/.kube/config" <<<"$doctor_output" >/dev/null || fail "expected doctor to report the evacuated target path"

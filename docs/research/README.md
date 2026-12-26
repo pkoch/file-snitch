@@ -8,7 +8,7 @@ the current product.
 | Note | Context |
 | --- | --- |
 | [Initial brief](./0%20-%20initial-brief.md) | Original product goals |
-| [Linux spike language](./1%20-%20linux-spike-language.md) | Choice of Zig with a C FUSE shim |
+| [Linux spike and FUSE integration](./1%20-%20linux-spike-language.md) | Why the Rust core retains the C FUSE shim |
 | [Target app matrix](./2%20-%20target-app-matrix.md) | Observed application I/O from the research runs, not a current compatibility guarantee |
 | [Phase 1 lessons](./3%20-%20phase-1-lessons-learned.md) | Guarded-root spike findings |
 | [File enrollment architecture](./4%20-%20file-enrollment-architecture.md) | Parent-directory virtualization proposal; projection now uses state-directory files and symlinks |

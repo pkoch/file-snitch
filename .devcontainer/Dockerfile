@@ -4,6 +4,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
+    build-essential \
     ca-certificates \
     curl \
     fuse3 \
@@ -23,8 +24,9 @@ RUN usermod -s /bin/bash ubuntu \
 
 WORKDIR /workspaces/file-snitch
 
-COPY build.zig build.zig.zon ./
+COPY rust-toolchain.toml ./
 COPY .devcontainer/scripts/setup.sh ./.devcontainer/scripts/setup.sh
 
 USER ubuntu
+ENV PATH="/home/ubuntu/.cargo/bin:${PATH}"
 RUN ./.devcontainer/scripts/setup.sh --skip-packages

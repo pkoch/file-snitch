@@ -7,7 +7,9 @@ The release entrypoints and inputs are:
 - [scripts/release/build-release-artifact.sh](../scripts/release/build-release-artifact.sh)
 - [scripts/vendor/extract-macfuse-sdk.sh](../scripts/vendor/extract-macfuse-sdk.sh)
 - [.github/workflows/release.yml](../.github/workflows/release.yml)
-- [build.zig.zon](../build.zig.zon)
+- [Cargo.toml](../Cargo.toml)
+- [Cargo.lock](../Cargo.lock)
+- [rust-toolchain.toml](../rust-toolchain.toml)
 - [release-inputs.json](../release-inputs.json)
 
 A release consists of:
@@ -47,11 +49,11 @@ Inputs and verification:
   under `Formula/`; the Homebrew formula lives in `pkoch/homebrew-tap` and
   shipping it inside the source tarball would create a checksum
   self-reference loop
-- Zig is selected by Anyzig from `minimum_zig_version` in
-  [build.zig.zon](../build.zig.zon)
-- the Homebrew formula build dependency is derived from that same
-  `minimum_zig_version` by
-  [scripts/release/update-formula-release.py](../scripts/release/update-formula-release.py)
+- rustup selects the compiler from [rust-toolchain.toml](../rust-toolchain.toml)
+  and Cargo uses the exact dependency versions in [Cargo.lock](../Cargo.lock)
+- [the formula updater](../scripts/release/update-formula-release.py) sets
+  the Homebrew build dependency to Rust and uses `cargo install` with
+  Homebrew's standard Cargo arguments, including `--locked`
 - existing Homebrew bottle metadata is kept when the stable source changes, but
   its `root_url` is bumped to the new version so bottle publication can replace
   the SHA lines for that release
@@ -68,13 +70,11 @@ Inputs and verification:
 - binary builds set `SOURCE_DATE_EPOCH` and package the installed binary into a
   deterministic tarball
 
-The release workflow rebuilds each binary artifact twice from the same source
-bundle, with the same Anyzig-selected Zig version and SDK inputs, and compares
-the outputs byte-for-byte before publishing them.
-
-Reproducibility is checked on the same native runner class with the same source
-bundle, Zig version, and SDK inputs. It does not establish reproducibility
-across arbitrary host environments.
+The release workflow builds each platform twice on the same runner using
+separate copies of the source bundle and the same Rust and SDK inputs.
+On Linux it compares the archives byte for byte. On macOS it compares only
+the archive entry names because Mach-O UUIDs can differ across build paths.
+The macOS check does not verify binary reproducibility.
 
 ## Running a release
 
@@ -88,9 +88,9 @@ Use `minor` or `major` instead of `patch` for a larger version bump.
 
 That script:
 
-1. bumps [VERSION](../VERSION) and `build.zig.zon` package metadata
+1. bumps [VERSION](../VERSION) and the package version in `Cargo.toml`
 2. rolls [CHANGELOG.md](../CHANGELOG.md)
-3. runs `zig build test`
+3. runs `cargo test` to update `Cargo.lock` and test the new version
 4. creates one release commit
 5. pushes that commit and waits for `CI`
 6. creates an annotated tag
@@ -101,7 +101,7 @@ That script:
 
 ## What the script assumes
 
-- `gh`, `python3`, `zig`, and `brew` are installed, and `gh` is authenticated
+- `gh`, `python3`, `cargo`, and `brew` are installed, and `gh` is authenticated
 - the worktree is clean
 - the local `pkoch/homebrew-tap` checkout exists and is clean; the script finds
   it with `brew --repository pkoch/homebrew-tap`, or uses
@@ -111,7 +111,7 @@ That script:
 - GitHub push access is configured already
 - the tap repo Actions workflows are enabled
 
-`release-manifest.json` records the Zig version and macFUSE input metadata used
+`release-manifest.json` records the Rust version and macFUSE input metadata used
 for the published artifacts. `SHA256SUMS` records artifact checksums.
 
 ## Changelog discipline

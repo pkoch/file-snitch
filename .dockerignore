@@ -14,10 +14,6 @@
 *.swo
 *~
 
-# Zig build products and local compiler metadata.
-.zig-cache/
-zig-cache/
-zig-out/
 compile_commands.json
 
 # Temporary logs, archives, and packaged binaries.

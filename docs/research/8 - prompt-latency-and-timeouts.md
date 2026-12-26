@@ -28,7 +28,7 @@ The CLI prompt broker currently behaves as follows:
 - the timeout can be overridden with `FILE_SNITCH_PROMPT_TIMEOUT_MS`
 
 Sources:
-- [src/prompt.zig](../../src/prompt.zig)
+- [src/agent.rs](../../src/agent.rs)
 - [README.md](../../README.md)
 
 ## What the current tests actually prove

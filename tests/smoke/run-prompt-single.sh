@@ -40,9 +40,9 @@ start_prompt_run() {
 queue_prompt_answers() {
   local answer="$1"
   local count="$2"
-  local i=""
+  local i
 
-  for i in $(seq 1 "$count"); do
+  for ((i = 0; i < count; i++)); do
     printf '%s\n' "$answer" >&3
   done
 }

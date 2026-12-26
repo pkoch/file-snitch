@@ -11,7 +11,7 @@ from urllib.parse import unquote, urlsplit
 
 
 repo_root = pathlib.Path(__file__).resolve().parents[2]
-cli = repo_root / "zig-out/bin/file-snitch"
+cli = repo_root / "target/debug/file-snitch"
 destination = r"(?:<([^>\n]+)>|((?:[^()\s]|\([^()\s]*\))+))"
 link_space = r"[ \t]*(?:\n[ \t]*)?"
 inline_destination = re.compile(
@@ -42,7 +42,7 @@ class Document:
 
 
 def markdown_files():
-    ignored = {".git", "vendor", ".cache", ".zig-cache", "zig-cache", "zig-out"}
+    ignored = {".git", ".cache", "target"}
     for directory, subdirs, files in os.walk(repo_root):
         if pathlib.Path(directory) == repo_root:
             subdirs[:] = sorted(set(subdirs) - ignored)
@@ -244,14 +244,14 @@ def check_documented_smoke_tests() -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="check-docs.sh", description=__doc__)
-    parser.add_argument("--skip-build", action="store_true", help="use the existing zig-out/bin/file-snitch")
+    parser.add_argument("--skip-build", action="store_true", help="use the existing target/debug/file-snitch")
     args = parser.parse_args()
     documents = {path: read_markdown(path) for path in markdown_files()}
     check_markdown_links(documents)
     check_snippet_syntax(documents)
     check_documented_smoke_tests()
     if not args.skip_build:
-        subprocess.run(["zig", "build", "--summary", "none"], cwd=repo_root, check=True)
+        subprocess.run(["cargo", "build", "--locked"], cwd=repo_root, check=True)
     check_cli_version()
     check_cli_command_block(documents[pathlib.Path("docs/cli.md")])
     check_policy_examples(documents[pathlib.Path("docs/policy.md")])

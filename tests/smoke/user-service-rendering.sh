@@ -4,9 +4,9 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
 source "$repo_root/tests/smoke/lib/assertions.sh"
 
-file_snitch_bin="$repo_root/zig-out/bin/file-snitch"
+file_snitch_bin="$repo_root/target/debug/file-snitch"
 [[ -x "$file_snitch_bin" ]] || {
-  echo "file-snitch binary is missing; run zig build first" >&2
+  echo "file-snitch binary is missing; run cargo build first" >&2
   exit 1
 }
 

@@ -28,8 +28,8 @@ require_release_tools() {
     echo "error: python3 is required" >&2
     exit 1
   }
-  command -v zig >/dev/null 2>&1 || {
-    echo "error: zig is required" >&2
+  command -v cargo >/dev/null 2>&1 || {
+    echo "error: cargo is required" >&2
     exit 1
   }
   command -v brew >/dev/null 2>&1 || {
@@ -152,7 +152,6 @@ run_host_release_sanity() {
   local host_os
   local host_arch
   local host_platform=""
-  local host_target=""
   local host_output
 
   host_os="$(uname -s)"
@@ -160,11 +159,9 @@ run_host_release_sanity() {
   case "$host_os-$host_arch" in
     Darwin-arm64)
       host_platform="macos-arm64"
-      host_target="aarch64-macos"
       ;;
     Linux-x86_64)
       host_platform="linux-x86_64"
-      host_target="x86_64-linux-gnu"
       ;;
     *)
       echo "warning: no local release-artifact sanity build for $host_os-$host_arch" >&2
@@ -179,7 +176,6 @@ run_host_release_sanity() {
     ./scripts/vendor/extract-macfuse-sdk.sh --output "$sdk_dir"
     FILE_SNITCH_FUSE_INCLUDE_DIR="$sdk_dir/include" \
     FILE_SNITCH_FUSE_LIB_DIR="$sdk_dir/lib" \
-    ZIG_BUILD_TARGET="$host_target" \
     ./scripts/release/build-release-artifact.sh \
       --version "$new_version" \
       --platform "$host_platform" \
@@ -188,7 +184,6 @@ run_host_release_sanity() {
     return 0
   fi
 
-  ZIG_BUILD_TARGET="$host_target" \
   ./scripts/release/build-release-artifact.sh \
     --version "$new_version" \
     --platform "$host_platform" \
@@ -483,16 +478,17 @@ import re
 import sys
 
 new_version = sys.argv[1]
-path = pathlib.Path("build.zig.zon")
+path = pathlib.Path("Cargo.toml")
 old = path.read_text(encoding="utf-8")
 new, replacements = re.subn(
-    r'(\.version\s*=\s*")[^"]+(")',
+    r'(^version\s*=\s*")[^"]+(")',
     rf'\g<1>{new_version}\2',
     old,
     count=1,
+    flags=re.MULTILINE,
 )
 if replacements != 1:
-    raise SystemExit("error: failed to update build.zig.zon .version")
+    raise SystemExit("error: failed to update Cargo.toml .version")
 path.write_text(new, encoding="utf-8")
 PY
 python3 scripts/release/roll-changelog-release.py \
@@ -500,15 +496,15 @@ python3 scripts/release/roll-changelog-release.py \
   --version "$new_version" \
   --date "$release_date"
 
+cargo test
 python3 scripts/release/build-release-source-tarball.py \
   --version "$new_version" \
   --output "$tmp_dir/$source_asset"
 source_sha="$(python3 scripts/release/sha256-file.py "$tmp_dir/$source_asset")"
 
-zig build test
 run_host_release_sanity
 
-git add VERSION CHANGELOG.md build.zig.zon
+git add VERSION CHANGELOG.md Cargo.toml Cargo.lock
 git commit -m "Release $new_version"
 release_commit="$(git rev-parse HEAD)"
 git push origin HEAD

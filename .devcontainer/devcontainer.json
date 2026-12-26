@@ -12,7 +12,7 @@
   "remoteUser": "ubuntu",
   "customizations": {
     "vscode": {
-      "extensions": ["ziglang.vscode-zig"]
+      "extensions": ["rust-lang.rust-analyzer"]
     }
   }
 }

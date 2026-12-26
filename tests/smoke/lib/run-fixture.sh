@@ -1,3 +1,5 @@
+# shellcheck shell=bash
+: "${repo_root:?set repo_root before sourcing the fixture}"
 home_dir=""
 config_home_dir=""
 runtime_dir=""
@@ -52,7 +54,7 @@ run_file_snitch() {
     XDG_CONFIG_HOME="$config_home_dir" \
     XDG_RUNTIME_DIR="$runtime_dir" \
     PASSWORD_STORE_DIR="$password_store_dir" \
-    "$repo_root/zig-out/bin/file-snitch" "$@"
+    "$repo_root/target/debug/file-snitch" "$@"
 }
 
 capture_file_snitch() {
@@ -61,7 +63,7 @@ capture_file_snitch() {
     XDG_CONFIG_HOME="$config_home_dir" \
     XDG_RUNTIME_DIR="$runtime_dir" \
     PASSWORD_STORE_DIR="$password_store_dir" \
-    "$repo_root/zig-out/bin/file-snitch" "$@" 2>&1
+    "$repo_root/target/debug/file-snitch" "$@" 2>&1
 }
 
 start_file_snitch_run() {
@@ -73,14 +75,14 @@ start_file_snitch_run() {
       XDG_CONFIG_HOME="$config_home_dir" \
       XDG_RUNTIME_DIR="$runtime_dir" \
       PASSWORD_STORE_DIR="$password_store_dir" \
-      "$repo_root/zig-out/bin/file-snitch" run "$mode" <&$run_input_fd >"$log_file" 2>&1 &
+      "$repo_root/target/debug/file-snitch" run "$mode" <&"$run_input_fd" >"$log_file" 2>&1 &
   else
     PATH="$fake_bin_dir:$PATH" \
       HOME="$home_dir" \
       XDG_CONFIG_HOME="$config_home_dir" \
       XDG_RUNTIME_DIR="$runtime_dir" \
       PASSWORD_STORE_DIR="$password_store_dir" \
-      "$repo_root/zig-out/bin/file-snitch" run "$mode" >"$log_file" 2>&1 &
+      "$repo_root/target/debug/file-snitch" run "$mode" >"$log_file" 2>&1 &
   fi
   daemon_pid="$!"
 
@@ -94,14 +96,14 @@ start_file_snitch_agent() {
       XDG_CONFIG_HOME="$config_home_dir" \
       XDG_RUNTIME_DIR="$runtime_dir" \
       PASSWORD_STORE_DIR="$password_store_dir" \
-      "$repo_root/zig-out/bin/file-snitch" agent "${agent_frontend_args[@]}" <&$agent_input_fd >"$agent_log_file" 2>&1 &
+      "$repo_root/target/debug/file-snitch" agent "${agent_frontend_args[@]}" <&"$agent_input_fd" >"$agent_log_file" 2>&1 &
   else
     PATH="$fake_bin_dir:$PATH" \
       HOME="$home_dir" \
       XDG_CONFIG_HOME="$config_home_dir" \
       XDG_RUNTIME_DIR="$runtime_dir" \
       PASSWORD_STORE_DIR="$password_store_dir" \
-      "$repo_root/zig-out/bin/file-snitch" agent "${agent_frontend_args[@]}" >"$agent_log_file" 2>&1 &
+      "$repo_root/target/debug/file-snitch" agent "${agent_frontend_args[@]}" >"$agent_log_file" 2>&1 &
   fi
   agent_pid="$!"
 
@@ -109,7 +111,7 @@ start_file_snitch_agent() {
 }
 
 wait_for_agent_ready() {
-  local attempts="${1:-100}"
+  local attempts=100
   local socket_path="$runtime_dir/file-snitch/agent.sock"
 
   for _ in $(seq 1 "$attempts"); do
@@ -128,7 +130,7 @@ wait_for_agent_ready() {
 }
 
 wait_for_mounts_ready() {
-  local attempts="${1:-100}"
+  local attempts=100
 
   for _ in $(seq 1 "$attempts"); do
     local all_ready="yes"
@@ -156,7 +158,7 @@ wait_for_mounts_ready() {
 }
 
 wait_for_mounts_gone() {
-  local attempts="${1:-100}"
+  local attempts=100
 
   for _ in $(seq 1 "$attempts"); do
     local all_gone="yes"
@@ -281,6 +283,7 @@ cleanup_run_fixture() {
   home_dir=""
   config_home_dir=""
   runtime_dir=""
+  # shellcheck disable=SC2034 # Read by the calling smoke test.
   policy_file=""
   password_store_dir=""
   fake_bin_dir=""

@@ -6,8 +6,8 @@ conventions.
 ## Development environment
 
 The [devcontainer](../.devcontainer/devcontainer.json) provides Ubuntu, FUSE 3
-build dependencies, GPG, `pass`, Python, and the Zig version pinned in
-[build.zig.zon](../build.zig.zon). Open it with your editor's Dev Containers
+build dependencies, GPG, `pass`, Python, and the Rust version pinned in
+[rust-toolchain.toml](../rust-toolchain.toml). Open it with your editor's Dev Containers
 support or the Dev Container CLI:
 
 ```bash
@@ -17,52 +17,39 @@ devcontainer exec --workspace-folder . ./.devcontainer/scripts/check.sh
 
 The container requires the Linux host's `/dev/fuse`; its configuration grants
 the container access to that device and the capabilities needed to mount FUSE.
-The check script verifies tool versions and FUSE discovery, then builds, runs
-Zig tests, generates compile commands, and checks the docs. It does not run the
-mounted smoke suite.
+The check script verifies tool versions, runs the build and Rust tests, and
+checks the docs. Run the mounted suite separately.
 
 ### Native setup
 
-Use the Zig version in `build.zig.zon`. Anyzig selects it automatically:
-
-```bash
-brew install anyzig
-```
-
-A directly installed matching Zig release also works; the devcontainer setup
-script uses that approach.
+Install Rust with [rustup](https://rustup.rs/). Cargo selects the pinned
+toolchain in this checkout. Install Python 3 for docs and release checks.
 
 | Platform | Build dependencies |
 | --- | --- |
-| Linux | `pkg-config`, `fuse3`, and `libfuse3-dev` (Debian/Ubuntu package names) |
-| macOS | Xcode Command Line Tools and macFUSE with libfuse compatibility libraries |
+| Linux | A C compiler, `pkg-config`, `fuse3`, and `libfuse3-dev` (Debian/Ubuntu package names) |
+| macOS | Xcode Command Line Tools, `pkg-config` and macFUSE with libfuse compatibility libraries |
 
-Python 3 is needed for docs and release-source checks. Real-store testing also
-needs `pass` and a usable GPG keyring.
-
-On macOS, export the SDK path so the C shim and Zig C imports can find headers
-such as `sys/xattr.h`:
+On macOS, set the SDK path for the C compiler.
 
 ```bash
 export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
 ```
 
-FUSE discovery lives in [build/fuse_support.zig](../build/fuse_support.zig).
-Linux uses `pkg-config fuse3`, with a fallback to system paths. macOS accepts
-`FILE_SNITCH_FUSE_INCLUDE_DIR` and `FILE_SNITCH_FUSE_LIB_DIR`, then tries
-`pkg-config fuse`, then standard `/usr/local` and `/opt/homebrew` locations.
+[build.rs](../build.rs) compiles the C shim. Linux uses `pkg-config fuse3`.
+macOS uses `pkg-config fuse` or the explicit SDK directories
+`FILE_SNITCH_FUSE_INCLUDE_DIR` and `FILE_SNITCH_FUSE_LIB_DIR`.
 Extracting the SDK for CI builds does not install a working FUSE runtime.
 
 ## Core loop
 
 ```bash
-zig build
-zig build test
+cargo build --locked
+cargo test --locked
 ./scripts/docs/check-docs.sh
 ```
 
-`zig build` installs the CLI at `zig-out/bin/file-snitch`. `zig build test` runs
-the test roots wired in [build.zig](../build.zig). The docs check builds the
+Cargo builds the CLI at `target/debug/file-snitch`. The docs check builds the
 CLI, checks `--version` against [VERSION](../VERSION), compares the documented
 commands with its help, and loads the
 [policy examples](./policy.md) with `file-snitch status` in a disposable home.
@@ -71,12 +58,9 @@ runs `bash -n` on Bash examples, checks the repository scripts they reference,
 and parses JSON examples. It also verifies the smoke-test inventory below.
 Linux CI uses `--skip-build` to reuse its binary.
 
-Run `zig build compile-commands` after cloning or changing build flags or FUSE
-locations to refresh `compile_commands.json` for clangd.
-
-[tests/build.sh](../tests/build.sh) is the CI build entrypoint: it runs the build,
-Zig tests, compile-command generation, and a release-source tarball check.
-`ZIG_BUILD_TARGET` selects its target when needed.
+[tests/build.sh](../tests/build.sh) runs formatting checks, Clippy, the build,
+Rust tests, and a release-source tarball check. The tarball includes files
+tracked by Git.
 
 ## Smoke tests
 
@@ -100,7 +84,7 @@ runtime; fake GUI helpers exercise frontend behavior without opening dialogs.
 | `./tests/smoke/run-prompt-macos-ui.sh` | macOS projection with fake `osascript` |
 | `./tests/smoke/run-prompt-macos-ui-agent.sh` | macOS agent socket/frontend without a mount |
 
-The last two scripts require macOS. `run-multi-mount.sh` retains its historical
+Only the mounted macOS script requires macOS. `run-multi-mount.sh` retains its historical
 name; it checks the shared projection root.
 
 [tests/verify.sh](../tests/verify.sh) combines the CI build entrypoint, the main
@@ -125,28 +109,21 @@ See [demo](./demo.md) for regeneration and
 
 | Path | Responsibility |
 | --- | --- |
-| [src/cli.zig](../src/cli.zig) | Argument parsing and dispatch |
-| [src/cli_supervisor.zig](../src/cli_supervisor.zig), [src/cli_policy_watch.zig](../src/cli_policy_watch.zig) | Projection lifecycle and policy watching |
-| [src/config/core.zig](../src/config/core.zig) | Policy parsing, writes, and projection plans |
-| [src/policy/core.zig](../src/policy/core.zig), [src/enrollment.zig](../src/enrollment.zig) | Enrollment, policy status, and file migration |
-| [src/policy/doctor.zig](../src/policy/doctor.zig) | Doctor checks and redacted debug dossiers |
-| [src/policy.zig](../src/policy.zig) | Access-policy evaluation |
-| [src/agent/](../src/agent/), [src/prompt.zig](../src/prompt.zig) | Socket protocol and prompt frontends |
-| [src/filesystem/](../src/filesystem/), [src/daemon.zig](../src/daemon.zig) | Filesystem model and FUSE callbacks |
-| [src/store.zig](../src/store.zig) | Guarded-object backend interface and implementations |
-| [src/user_services.zig](../src/user_services.zig), [packaging/](../packaging/) | User service definitions, installation, and inspection |
-| [c/](../c/) | C FUSE harness and syscall helpers |
-| [src/root.zig](../src/root.zig) | Shared module exports for tests and non-CLI consumers |
-
-`src/agent.zig`, `src/config.zig`, and `src/filesystem.zig` re-export their
-submodules. Most implementation changes belong in the corresponding directory.
+| [src/main.rs](../src/main.rs) | Argument parsing, paths and dispatch |
+| [src/supervisor.rs](../src/supervisor.rs) | Projection lifecycle and policy watching |
+| [src/policy.rs](../src/policy.rs) | Policy parsing, locking, updates and decisions |
+| [src/enrollment.rs](../src/enrollment.rs) | File migration and rollback |
+| [src/doctor.rs](../src/doctor.rs) | Diagnostics and redaction |
+| [src/agent.rs](../src/agent.rs) | Unix socket protocol and prompt frontends |
+| [src/filesystem.rs](../src/filesystem.rs) | Filesystem model, authorization and audit |
+| [src/fuse.rs](../src/fuse.rs), [c/](../c/) | FUSE callbacks and C ABI |
+| [src/store.rs](../src/store.rs) | Pass objects and streaming recovery |
+| [src/services.rs](../src/services.rs), [packaging/](../packaging/) | User service definitions and installation |
 
 ## Store testing
 
-The CLI uses the `pass` backend. `src/store.zig` also provides an in-memory
-backend for development and tests, with backend metadata and object-listing
-interfaces. It is not a selectable persistent CLI store; the `pass` backend
-does not implement object listing.
+[Lifecycle tests](../tests/lifecycle.rs) run the CLI with a temporary home
+and a fake `pass` command, including failed writes and removals.
 
 For a real-store check, follow the [first-run walkthrough](./install.md#first-run)
 with its disposable file. Use a disposable home, password store, and GPG keyring

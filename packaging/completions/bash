@@ -1,0 +1,88 @@
+_file_snitch_has_word() {
+    local needle="$1"
+    shift
+    local word
+    for word in "$@"; do
+        if [[ "$word" == "$needle" ]]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+_file_snitch() {
+    local cur prev cmd
+    COMPREPLY=()
+    cur="${COMP_WORDS[COMP_CWORD]}"
+    prev="${COMP_WORDS[COMP_CWORD-1]}"
+
+    case "$prev" in
+        --policy|--socket|--tty|--export-debug-dossier|--bin|--pass-bin|--output-dir)
+            COMPREPLY=( $(compgen -f -- "$cur") )
+            return 0
+            ;;
+        --platform)
+            COMPREPLY=( $(compgen -W "macos linux" -- "$cur") )
+            return 0
+            ;;
+        --frontend)
+            COMPREPLY=( $(compgen -W "terminal-pinentry macos-ui linux-ui" -- "$cur") )
+            return 0
+            ;;
+    esac
+
+    if [[ ${COMP_CWORD} -eq 1 ]]; then
+        COMPREPLY=( $(compgen -W "agent run enroll unenroll status doctor completion services help version --help --version" -- "$cur") )
+        return 0
+    fi
+
+    cmd="${COMP_WORDS[1]}"
+
+    case "$cmd" in
+        agent)
+            COMPREPLY=( $(compgen -W "--socket --frontend --tty" -- "$cur") )
+            ;;
+        run)
+            if _file_snitch_has_word "allow" "${COMP_WORDS[@]:2}" || _file_snitch_has_word "deny" "${COMP_WORDS[@]:2}" || _file_snitch_has_word "prompt" "${COMP_WORDS[@]:2}"; then
+                COMPREPLY=( $(compgen -W "--policy" -- "$cur") )
+            else
+                COMPREPLY=( $(compgen -W "allow deny prompt --policy" -- "$cur") )
+            fi
+            ;;
+        enroll|unenroll)
+            if [[ "$cur" == -* ]]; then
+                COMPREPLY=( $(compgen -W "--policy" -- "$cur") )
+            else
+                COMPREPLY=( $(compgen -f -- "$cur") )
+            fi
+            ;;
+        status)
+            COMPREPLY=( $(compgen -W "--policy" -- "$cur") )
+            ;;
+        doctor)
+            COMPREPLY=( $(compgen -W "--policy --export-debug-dossier" -- "$cur") )
+            ;;
+        completion)
+            COMPREPLY=( $(compgen -W "bash zsh fish" -- "$cur") )
+            ;;
+        services)
+            if [[ ${COMP_CWORD} -eq 2 ]]; then
+                COMPREPLY=( $(compgen -W "render install uninstall" -- "$cur") )
+                return 0
+            fi
+            case "${COMP_WORDS[2]}" in
+                render)
+                    COMPREPLY=( $(compgen -W "--platform --bin --pass-bin --output-dir" -- "$cur") )
+                    ;;
+                install)
+                    COMPREPLY=( $(compgen -W "--platform --bin --pass-bin" -- "$cur") )
+                    ;;
+                uninstall)
+                    COMPREPLY=( $(compgen -W "--platform" -- "$cur") )
+                    ;;
+            esac
+            ;;
+    esac
+}
+
+complete -F _file_snitch file-snitch
