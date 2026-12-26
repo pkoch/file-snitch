@@ -22,7 +22,7 @@ body:
     id: install_method
     attributes:
       label: Install method
-      placeholder: Homebrew HEAD / Linuxbrew / built from source / ...
+      placeholder: Homebrew / Linuxbrew / cargo install / release archive / ...
     validations:
       required: true
   - type: textarea
@@ -44,7 +44,7 @@ body:
   - type: textarea
     id: doctor
     attributes:
-      label: `file-snitch doctor` or debug dossier
+      label: "`file-snitch doctor` or debug dossier"
       description: Include this if the binary installed but runtime setup still fails.
       render: text
   - type: textarea

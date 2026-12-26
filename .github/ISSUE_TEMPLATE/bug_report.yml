@@ -33,13 +33,13 @@ body:
     id: install_method
     attributes:
       label: Install method
-      placeholder: Homebrew HEAD / Linuxbrew / built from source / ...
+      placeholder: Homebrew / Linuxbrew / cargo install / release archive / ...
     validations:
       required: true
   - type: textarea
     id: doctor
     attributes:
-      label: `file-snitch doctor`
+      label: "`file-snitch doctor`"
       description: Paste the output, or attach a debug dossier if you exported one.
       render: text
   - type: textarea

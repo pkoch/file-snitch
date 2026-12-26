@@ -29,16 +29,20 @@ pass ls >/dev/null
 ```
 
 The formula lives in [pkoch/homebrew-tap](https://github.com/pkoch/homebrew-tap).
-For unreleased `master` changes:
-
-```bash
-brew install --HEAD --build-from-source pkoch/tap/file-snitch
-```
-
 You can also download a binary tarball from
 [GitHub Releases](https://github.com/pkoch/file-snitch/releases), extract it,
-and put `file-snitch` on your `PATH`. Building from a checkout is covered in
-[development](./development.md).
+and put `file-snitch` on your `PATH`.
+
+To install an unreleased build, follow the [native setup](./development.md#native-setup)
+instructions, then run this from the root of your checkout.
+
+```bash
+cargo install --locked --path .
+```
+
+With rustup's default settings, the executable is in `~/.cargo/bin`.
+If you also installed the Homebrew formula, use `command -v file-snitch`
+to check which binary your shell will run.
 
 ## First run
 

@@ -8,6 +8,8 @@ The release entrypoints and inputs are:
 - [scripts/vendor/extract-macfuse-sdk.sh](../scripts/vendor/extract-macfuse-sdk.sh)
 - [.github/workflows/release.yml](../.github/workflows/release.yml)
 - [Cargo.toml](../Cargo.toml)
+- [Cargo.lock](../Cargo.lock)
+- [rust-toolchain.toml](../rust-toolchain.toml)
 - [release-inputs.json](../release-inputs.json)
 
 A release consists of:
@@ -50,7 +52,8 @@ Inputs and verification:
 - rustup selects the compiler from [rust-toolchain.toml](../rust-toolchain.toml)
   and Cargo uses the exact dependency versions in [Cargo.lock](../Cargo.lock)
 - [the formula updater](../scripts/release/update-formula-release.py) sets
-  the Homebrew build dependency to Rust
+  the Homebrew build dependency to Rust and uses `cargo install` with
+  Homebrew's standard Cargo arguments, including `--locked`
 - existing Homebrew bottle metadata is kept when the stable source changes, but
   its `root_url` is bumped to the new version so bottle publication can replace
   the SHA lines for that release
@@ -67,13 +70,11 @@ Inputs and verification:
 - binary builds set `SOURCE_DATE_EPOCH` and package the installed binary into a
   deterministic tarball
 
-The release workflow rebuilds each binary artifact twice from the same source
-bundle, with the same pinned Rust version and SDK inputs, and compares
-the outputs byte-for-byte before publishing them.
-
-Reproducibility is checked on the same native runner class with the same source
-bundle, Rust version, and SDK inputs. It does not establish reproducibility
-across arbitrary host environments.
+The release workflow builds each platform twice on the same runner using
+separate copies of the source bundle and the same Rust and SDK inputs.
+On Linux it compares the archives byte for byte. On macOS it compares only
+the archive entry names because Mach-O UUIDs can differ across build paths.
+The macOS check does not verify binary reproducibility.
 
 ## Running a release
 
@@ -87,9 +88,9 @@ Use `minor` or `major` instead of `patch` for a larger version bump.
 
 That script:
 
-1. bumps [VERSION](../VERSION) and `Cargo.toml` package metadata
+1. bumps [VERSION](../VERSION) and the package version in `Cargo.toml`
 2. rolls [CHANGELOG.md](../CHANGELOG.md)
-3. runs `cargo test`
+3. runs `cargo test` to update `Cargo.lock` and test the new version
 4. creates one release commit
 5. pushes that commit and waits for `CI`
 6. creates an annotated tag
