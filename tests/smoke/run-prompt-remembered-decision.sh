@@ -38,7 +38,7 @@ start_prompt_run() {
 }
 
 wait_for_policy_allow_rule() {
-  local attempts="${1:-50}"
+  local attempts=50
 
   for _ in $(seq 1 "$attempts"); do
     if grep -F "approval_class: 'read_like'" "$policy_file" >/dev/null 2>&1 &&

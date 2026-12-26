@@ -111,7 +111,7 @@ start_file_snitch_agent() {
 }
 
 wait_for_agent_ready() {
-  local attempts="${1:-100}"
+  local attempts=100
   local socket_path="$runtime_dir/file-snitch/agent.sock"
 
   for _ in $(seq 1 "$attempts"); do
@@ -130,7 +130,7 @@ wait_for_agent_ready() {
 }
 
 wait_for_mounts_ready() {
-  local attempts="${1:-100}"
+  local attempts=100
 
   for _ in $(seq 1 "$attempts"); do
     local all_ready="yes"
@@ -158,7 +158,7 @@ wait_for_mounts_ready() {
 }
 
 wait_for_mounts_gone() {
-  local attempts="${1:-100}"
+  local attempts=100
 
   for _ in $(seq 1 "$attempts"); do
     local all_gone="yes"

@@ -85,7 +85,7 @@ wait_for_file_contains() {
 
 wait_for_agent_socket() {
   local socket_path="$runtime_dir/file-snitch/agent.sock"
-  local attempts="${1:-100}"
+  local attempts=100
 
   for _ in $(seq 1 "$attempts"); do
     [[ -S "$socket_path" ]] && return
